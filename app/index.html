@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Sketchpad</title>
+<link rel="stylesheet" href="/player/sketchpad.css">
+<style>
+  :root { --ink: #23262f; --soft: #666b78; --blue: #2f5fc4; --line: #d8dbe3; }
+  * { box-sizing: border-box; } html, body { margin: 0; height: 100%; } body { display: flex; flex-direction: column; height: 100dvh; font: 16px/1.5 system-ui, 'Segoe UI', sans-serif; color: var(--ink); background: #fff; }
+  #pad { flex: 1; min-height: 0; }
+  #hello { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; pointer-events: none; padding: 24px; } #hello h1 { font: 400 44px/1.2 'Kit Hand', 'Segoe Print', cursive; margin: 0 0 8px; } #hello p { margin: 0; color: var(--soft); max-width: 46ch; }
+  #below { border-top: 1px solid var(--line); padding: 10px max(14px, calc(50% - 460px)) 14px; }
+  #words { margin: 0 0 8px; } #words summary { cursor: pointer; color: var(--soft); font-size: 14px; } #words p { margin: 6px 0 0; max-height: 26vh; overflow: auto; white-space: pre-wrap; }
+  #status { min-height: 1.5em; font-size: 14px; color: var(--soft); margin: 0 0 6px; } #status.bad { color: #a3261a; }
+  form { border: 1px solid var(--line); border-radius: 16px; padding: 8px; } form:focus-within { border-color: var(--blue); } form.over { outline: 3px dashed var(--blue); }
+  textarea { width: 100%; border: 0; outline: 0; resize: none; font: inherit; color: inherit; background: transparent; padding: 6px 8px; max-height: 30vh; }
+  .row { display: flex; align-items: center; gap: 8px; } .grow { flex: 1; }
+  .row button, .row select { font: 600 15px system-ui, sans-serif; height: 44px; border-radius: 12px; border: 0; padding: 0 14px; background: #eef0f5; color: var(--ink); cursor: pointer; } #send { background: var(--blue); color: #fff; } #send:hover { background: #274fa6; }
+  :is(button, select, summary):focus-visible { outline: 3px solid var(--blue); outline-offset: 2px; }
+  #files { display: flex; flex-wrap: wrap; gap: 6px; } #files:not(:empty) { padding: 4px 6px 8px; } #files span { display: inline-flex; align-items: center; gap: 4px; background: #eaf0fc; border-radius: 9px; padding: 3px 4px 3px 10px; font-size: 14px; max-width: 260px; } #files b { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } #files button { border: 0; background: none; font-size: 18px; line-height: 1; padding: 4px 8px; cursor: pointer; color: inherit; }
+</style></head>
+<body>
+<main id="pad"></main>
+<section id="below">
+  <details id="words" hidden><summary>The answer in words</summary><p></p></details>
+  <p id="status" role="status"></p>
+  <form id="ask">
+    <div id="files"></div>
+    <textarea id="question" rows="1" placeholder="Ask anything, or paste a link" aria-label="Your question"></textarea>
+    <div class="row">
+      <button type="button" id="add">Add files</button><input type="file" id="pick" multiple hidden accept=".pdf,.pptx,.docx,.xlsx,.epub,.txt,.md,.csv,.html,image/*">
+      <select id="view" aria-label="How to show it"><option value="auto">2D or 3D</option><option value="2d">2D drawing</option><option value="3d">3D model</option></select>
+      <span class="grow"></span><button id="send">Explain</button>
+    </div>
+  </form>
+</section>
+<script type="module">
+import { mountSketchpad } from '/player/sketchpad.js';
+const $ = (id) => document.getElementById(id), pad = mountSketchpad($('pad')), files = [], recaps = [];
+const hello = document.createElement('div'); hello.id = 'hello'; hello.innerHTML = '<h1>What shall we draw?</h1><p>Ask a question, or add a PDF, photo, slides or a link. It is drawn and explained aloud.</p>'; $('pad').append(hello);
+const STEP = { reading: 'Reading what you sent…', thinking: 'Working out the answer…', drawing: 'Drawing…', building: 'Building the 3D model…' };
+let running = null;
+const status = (text, bad = false) => { $('status').textContent = text; $('status').className = bad ? 'bad' : ''; };
+
+function list() { $('files').replaceChildren(...files.map((f) => { const s = document.createElement('span'), b = document.createElement('b'), x = document.createElement('button'); b.textContent = f.name; x.type = 'button'; x.textContent = '×'; x.setAttribute('aria-label', `Remove ${f.name}`); x.onclick = () => { files.splice(files.indexOf(f), 1); list(); }; s.append(b, x); return s; })); }
+function take(more) { for (const f of more) if (files.length < 8) files.push(f); list(); }
+$('add').onclick = () => $('pick').click(); $('pick').onchange = () => { take($('pick').files); $('pick').value = ''; };
+addEventListener('paste', (e) => { if (e.clipboardData.files.length) { e.preventDefault(); take(e.clipboardData.files); } });
+addEventListener('dragover', (e) => { e.preventDefault(); $('ask').classList.add('over'); }); addEventListener('dragleave', () => $('ask').classList.remove('over')); addEventListener('drop', (e) => { e.preventDefault(); $('ask').classList.remove('over'); take(e.dataTransfer.files); });
+const question = $('question'); question.oninput = () => { question.style.height = 'auto'; question.style.height = `${question.scrollHeight}px`; };
+question.onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('ask').requestSubmit(); } };
+const base64 = (f) => new Promise((done, no) => { const r = new FileReader(); r.onload = () => done(String(r.result).split(',')[1] ?? ''); r.onerror = no; r.readAsDataURL(f); });
+
+$('ask').onsubmit = async (e) => {
+  e.preventDefault();
+  if (running) { running.abort(); return; }
+  const asked = question.value.trim(); if (!asked && !files.length) { question.focus(); return; }
+  const stop = running = new AbortController(), sent = files.splice(0); let begun = false, notes = [];
+  $('send').textContent = 'Stop'; hello.remove(); $('words').hidden = true; status(sent.length ? STEP.reading : STEP.thinking); list();
+  try {
+    const res = await fetch('/explain', { method: 'POST', signal: stop.signal, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ question: asked, view: $('view').value, lessonSoFar: recaps.slice(-2).join('\n\n'), files: await Promise.all(sent.map(async (f) => ({ name: f.name, data: await base64(f) }))) }) });
+    if (!res.ok) throw new Error(await res.text() || `The server answered ${res.status}.`);
+    question.value = ''; question.oninput();
+    const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+    for (let rest = ''; ;) {
+      const { value, done } = await reader.read(); rest += value ?? ''; const lines = rest.split('\n'); rest = lines.pop();
+      for (const line of lines) {
+        const event = JSON.parse(line);
+        if (event.type === 'progress') status([STEP[event.step], ...notes].join(' '));
+        if (event.type === 'note') { notes.push(event.text); status(notes.join(' ')); }
+        if (event.type === 'answer') { $('words').hidden = false; $('words').querySelector('p').textContent = event.text; $('words').lang = event.language; $('words').open = event.kind === 'talk'; if (event.kind !== 'talk') { pad.begin(event); begun = true; } }
+        if (event.type === 'scene') { pad.add(event.scene); status(notes.join(' ')); }
+        if (event.type === 'done') { if (event.recap) recaps.push(event.recap); status(notes.join(' ')); }
+        if (event.type === 'failed') status([...notes, event.text].join(' '), true);
+      }
+      if (done) break;
+    }
+  } catch (err) { files.unshift(...sent); list(); status(stop.signal.aborted ? 'Stopped.' : err.message, !stop.signal.aborted); } finally { if (begun) pad.finish(); running = null; $('send').textContent = 'Explain'; }
+};
+question.focus();
+</script>
+</body></html>

@@ -1,0 +1,617 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Drawn lesson</title>
+<style>
+  /*FONT*/
+  :root { --paper: #fbf8ef; --ink: #2b2f3a; --muted: #7b8291; --line: #e4dfd0; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #efeadd; color: var(--ink); font-family: system-ui, 'Segoe UI', sans-serif; }
+  .wrap { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 12px; padding: 12px; height: 100vh; }
+  .wrap.nonotes { grid-template-columns: minmax(0, 1fr); } .wrap.nonotes aside { display: none; }
+  .stage { display: flex; flex-direction: column; min-height: 0; gap: 8px; }
+  .board { position: relative; flex: 1; min-height: 0; background: var(--paper); border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 2px 14px rgba(60, 50, 20, .08); overflow: hidden; }
+  .board svg { position: absolute; inset: 0; width: 100%; height: 100%; font-family: 'Kit Hand', 'Patrick Hand', 'Segoe Print', 'Bradley Hand', 'Comic Sans MS', cursive; }
+  svg .ink, svg .arrow { fill: none; stroke: #2b2f3a; stroke-width: 5; stroke-linecap: round; stroke-linejoin: round; }
+  svg .thin { stroke-width: 2.6; stroke: #7b8291; } svg .dash { stroke-dasharray: 16 14; }
+  svg .f-blue { fill: #a9cdf5; stroke: #2f6fd0; } svg .f-red { fill: #f6b7ad; stroke: #d2553f; } svg .f-orange { fill: #f8cf9a; stroke: #dd8420; }
+  svg .f-green { fill: #b5e0b0; stroke: #3d9446; } svg .f-yellow { fill: #f6e79a; stroke: #b8960f; } svg .f-grey { fill: #dcdcd8; stroke: #6f7480; }
+  svg .f-purple { fill: #d5c2f2; stroke: #7a52c7; } svg .f-brown { fill: #dcc0a0; stroke: #8a5a2b; } svg .f-pink { fill: #f7c6dc; stroke: #c9517f; }
+  svg .f-white { fill: #ffffff; stroke: #2b2f3a; } svg .f-dark { fill: #4a4f5c; stroke: #2b2f3a; }
+  svg .arrow { stroke-width: 7; }
+  svg .shade { fill: rgba(35, 40, 70, .17); stroke: none; } svg .shine { fill: rgba(255, 255, 255, .6); stroke: none; }
+  .shoot .wrap { display: block; padding: 0; height: auto; } .shoot .board { width: 1200px; height: 800px; flex: none; border: 0; border-radius: 0; box-shadow: none; }
+  .shoot.overlay .board { width: 1200px; height: 675px; background: #0d0e0f; }
+  .shoot .bar, .shoot aside { display: none; } .shoot .caption { display: none; } body.shoot { background: #fbf8ef; }
+  body.shoot.overlay { background: #0d0e0f; }
+  .board img.backdrop-underlay { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: fill; display: block; pointer-events: none; }
+  .board.overlay svg { filter: drop-shadow(0 0 3px rgba(0, 0, 0, .85)) drop-shadow(0 0 6px rgba(255, 255, 255, .45)); }
+  .board.overlay svg .ink { stroke: #ff453a; stroke-width: 7; }
+  .board.overlay svg .arrow { stroke-width: 8.5; }
+  .board.overlay svg .a-red { stroke: #ff3b30; } .board.overlay svg .a-orange { stroke: #ff9f0a; }
+  .board.overlay svg .a-blue { stroke: #38a8ff; } .board.overlay svg .a-green { stroke: #30d158; }
+  .board.overlay svg .a-grey { stroke: #e5e7eb; } .board.overlay svg .a-ink { stroke: #ffd60a; }
+  .board.overlay svg text.label { fill: #ffffff; stroke: #0d1117; stroke-width: 11; paint-order: stroke; stroke-linejoin: round; font-weight: 700; }
+  .board.overlay svg .lead { stroke: #ffd60a; stroke-width: 3.5; }
+  svg .a-blue { stroke: #2f6fd0; } svg .a-red { stroke: #d2553f; } svg .a-orange { stroke: #e58a1f; } svg .a-green { stroke: #3d9446; } svg .a-grey { stroke: #7b8291; } svg .a-ink { stroke: #2b2f3a; }
+  svg .lead { stroke: #9aa0ab; stroke-width: 2.2; fill: none; }
+  svg text { fill: #2b2f3a; stroke: #fbf8ef; stroke-width: 9; paint-order: stroke; stroke-linejoin: round; }
+  svg .label { font-size: 42px; } svg .on { font-size: 58px; font-weight: 700; stroke-width: 0; } svg .eq { font-size: 60px; font-weight: 700; fill: #2f4fa8; }
+  svg .ghost, svg .ink.ghost { fill: none; stroke: none; }
+  svg .ink.wash { stroke: none; } svg .wash.f-blue { fill: #dfecfa; } svg .wash.f-green { fill: #dcefd8; } svg .wash.f-brown { fill: #efe2d2; } svg .wash.f-yellow { fill: #fbf3cf; } svg .wash.f-orange { fill: #fcead2; } svg .wash.f-red { fill: #fae0db; } svg .wash.f-pink { fill: #fbe5ee; } svg .wash.f-purple { fill: #ebe2f8; } svg .wash.f-grey { fill: #ececea; } svg .wash.f-white { fill: #fbf8ef; }
+  .caption { min-height: 46px; color: #555b68; padding: 4px 10px; font-size: 16px; line-height: 1.4; text-align: center; }
+  .bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  button { background: #fff; color: var(--ink); border: 1px solid var(--line); border-radius: 999px; padding: 8px 15px; font: inherit; cursor: pointer; }
+  button.primary { background: #2b2f3a; color: #fff; border-color: #2b2f3a; font-weight: 600; }
+  label.opt { font-size: 13px; color: var(--muted); display: flex; gap: 4px; align-items: center; }
+  .meta { color: var(--muted); font-size: 12px; margin-left: auto; }
+  aside { background: #fff; border: 1px solid var(--line); border-radius: 14px; padding: 14px 18px; overflow: auto; font-size: 14.5px; line-height: 1.55; }
+  aside h3 { font-size: 15px; margin: 14px 0 6px; } aside .tag { text-transform: uppercase; letter-spacing: .08em; font-size: 11px; color: var(--muted); }
+  @media (max-width: 860px) { .wrap { grid-template-columns: 1fr; height: auto; } .board { aspect-ratio: 16/9; flex: none; } }
+</style>
+</head>
+<body>
+<div class="wrap" id="wrap">
+  <div class="stage">
+    <div class="board" id="board"></div>
+    <div class="caption" id="caption"></div>
+    <div class="bar">
+      <button class="primary" id="play">▶ Play</button>
+      <button id="prev">◀</button><span id="where"></span><button id="next">▶</button>
+      <label class="opt"><input type="checkbox" id="voice" checked> voice</label>
+      <button id="toggleNotes">Notes</button>
+      <span class="meta" id="meta"></span>
+    </div>
+  </div>
+  <aside><div class="tag">Notes</div><div id="notes"></div></aside>
+</div>
+<script>
+/**
+ * Everything on the paper that moves, at a moment in time.
+ *
+ * One function for the checking page, the live board and the video export, so
+ * what a student sees moving is what was checked. It reads only the data-
+ * attributes the page wrote on the prepared drawing, and sets only transform
+ * and opacity, so it is cheap enough to run on every frame of a phone.
+ *
+ * Going round and round: spin, swing, move, float, shake, pulse, blink, grow,
+ * follow (a thing along a path), flow (dots along a line), cycle (one child at
+ * a time). Happening once, at a sentence, and staying: go. Leaving: data-gone-t.
+ */
+/* eslint-disable */
+function playMotion(root, t, still) {
+  var num = function (e, name, d) { var v = parseFloat(e.getAttribute('data-' + name)); return isFinite(v) ? v : d; };
+  var ease = function (f) { f = Math.max(0, Math.min(1, f)); return f * f * (3 - 2 * f); };
+  var list = root.querySelectorAll('[data-anim]');
+  for (var i = 0; i < list.length; i++) {
+    var e = list[i], kind = e.getAttribute('data-anim'), live = t - num(e, 'ready', 0), T = '';
+    var cx = num(e, 'acx', num(e, 'cx', 0)), cy = num(e, 'acy', num(e, 'cy', 0)), dx = num(e, 'dx', 0), dy = num(e, 'dy', 0), speed = num(e, 'speed', NaN), secs = Math.max(0.1, num(e, 'secs', NaN)), deg = num(e, 'deg', NaN);
+    if (kind === 'go') {
+      var f = ease((t - num(e, 'go-t', 0)) / (secs || 1.2)), s = 1 + (num(e, 'grow', 100) / 100 - 1) * f;
+      T = f <= 0 ? '' : 'translate(' + dx * f + ' ' + dy * f + ')' + (deg ? ' rotate(' + deg * f + ' ' + cx + ' ' + cy + ')' : '') + (s !== 1 ? ' translate(' + cx + ' ' + cy + ') scale(' + s + ') translate(' + -cx + ' ' + -cy + ')' : '');
+      if (T) e.setAttribute('transform', T); else e.removeAttribute('transform');
+      continue;
+    }
+    if (kind === 'cycle') {
+      var kids = [];
+      for (var c = 0; c < e.children.length; c++) if (!e.children[c].hasAttribute('data-dot')) kids.push(e.children[c]);
+      var on = kids.length - 1;
+      if (!still && live >= 0) on = Math.floor(live / (num(e, 'period', NaN) || secs || 1)) % kids.length;
+      if (still || live >= 0) for (c = 0; c < kids.length; c++) kids[c].style.display = c === on ? '' : 'none';
+      else for (c = 0; c < kids.length; c++) kids[c].style.display = c ? 'none' : '';
+      continue;
+    }
+    if (kind === 'flow') {
+      var len = num(e, 'flowlen', 0), dots = len > 0 ? root.querySelectorAll('[data-dot="' + e.getAttribute('data-flow') + '"]') : [], left = goneAt(e, t);
+      for (var k = 0; k < dots.length; k++) {
+        if (live < 0 || left) { dots[k].style.opacity = 0; continue; }
+        try {
+          var at = e.getPointAtLength((((live * (speed || 160) + num(dots[k], 'i', 0) * len / num(dots[k], 'n', 1)) % len) + len) % len);
+          dots[k].setAttribute('cx', at.x); dots[k].setAttribute('cy', at.y); dots[k].style.opacity = 1;
+        } catch (err) { /* left where it is */ }
+      }
+      continue;
+    }
+    if (still) { e.removeAttribute('transform'); continue; }
+    if (live < 0) { if (e.hasAttribute('transform')) e.removeAttribute('transform'); continue; }
+    // Every loop begins where the thing was drawn, so nothing jumps when it starts.
+    if (kind === 'spin') T = 'rotate(' + (live * (speed || 40)) % 360 + ' ' + cx + ' ' + cy + ')';
+    else if (kind === 'swing') T = 'rotate(' + (deg || 20) * Math.sin(live * 2 * Math.PI / (secs || 2.4)) + ' ' + cx + ' ' + cy + ')';
+    else if (kind === 'move') { var m = (1 - Math.cos(live * 2 * Math.PI / (secs || 2.8))) / 2; T = 'translate(' + dx * m + ' ' + dy * m + ')'; }
+    else if (kind === 'float') T = 'translate(0 ' + (dy || -12) * Math.sin(live * 2 * Math.PI / (secs || 3)) + ')';
+    else if (kind === 'shake') T = 'translate(' + (dx || 5) * Math.sin(live * (speed || 38)) + ' ' + (dy || 0) * Math.sin(live * (speed || 38)) + ')';
+    else if (kind === 'pulse') { var p = 1 + 0.055 * Math.sin(live * 2 * Math.PI / (secs || 1.25)); T = 'translate(' + cx + ' ' + cy + ') scale(' + p + ') translate(' + -cx + ' ' + -cy + ')'; }
+    else if (kind === 'grow') { var full = secs || 4, u = (live % full) / full, g = live < full * 0.25 ? 1 : 0.35 + 0.65 * ease(u / 0.7); T = 'translate(' + cx + ' ' + cy + ') scale(' + g + ') translate(' + -cx + ' ' + -cy + ')'; }
+    else if (kind === 'blink') { e.style.opacity = Math.sin(live * 2 * Math.PI / (secs || 1.4)) > -0.3 ? 1 : 0.12; continue; }
+    else if (kind === 'follow') {
+      var way = e.__way || (e.__way = (e.getAttribute('data-way') || '').split(' ').map(function (q) { return q.split(',').map(Number); }));
+      if (way.length < 2) continue;
+      var total = 0, seg = [];
+      for (k = 1; k < way.length; k++) { var d = Math.hypot(way[k][0] - way[k - 1][0], way[k][1] - way[k - 1][1]); seg.push(d); total += d; }
+      var want = (live * (speed || total / (secs || Math.max(2.5, total / 220)))) % (total || 1);
+      for (k = 0; k < seg.length - 1 && want > seg[k]; k++) want -= seg[k];
+      var q = seg[k] ? want / seg[k] : 0;
+      T = 'translate(' + (way[k][0] + (way[k + 1][0] - way[k][0]) * q - cx) + ' ' + (way[k][1] + (way[k + 1][1] - way[k][1]) * q - cy) + ')';
+    }
+    if (T) e.setAttribute('transform', T);
+  }
+  var going = root.querySelectorAll('[data-gone-t]');
+  for (i = 0; i < going.length; i++) {
+    var past = t - num(going[i], 'gone-t', 1e9);
+    if (past > 0) going[i].style.opacity = still ? 0 : Math.max(0, 1 - past / 0.45);
+    else if (going[i].tagName === 'g') going[i].style.opacity = 1;
+  }
+  function goneAt(e, now) { for (var o = e; o && o.getAttribute; o = o.parentNode) if (o.hasAttribute('data-gone-t') && now > parseFloat(o.getAttribute('data-gone-t'))) return true; return false; }
+}
+/**
+ * Where the names stand. Every name is tried all round its part and put where
+ * it costs least: near the part that is really in view, on clear paper, off
+ * every line, nearer to its own part than to any other that has a name, and,
+ * when it has to stand away, joined to it by a line that crosses little.
+ *
+ * It looks at the sheet as it will be, not only as it is drawn: what has gone
+ * by then is not in the way, and what has moved is in the way where it went.
+ *
+ * o: { svg, words, labels, shapes, W, H, bottom, make, last }. Each label is a
+ * <text> with _target, _at and, once placed, _lead.
+ */
+/* eslint-disable */
+function placeLabels(o) {
+  var C = 20, cols = Math.ceil(o.W / C), rows = Math.ceil(o.H / C), svg = o.svg, toBoard = svg.getCTM().inverse(), toScreen = svg.getScreenCTM();
+  var whole = function (el, name, d) { var v = parseInt(el.getAttribute(name), 10); return isNaN(v) ? d : v; };
+  // When a thing leaves, and where it goes: everything it is part of counts.
+  function fate(el) {
+    var out = { gone: 1e9, go: [] };
+    for (var p = el; p && p !== svg && p.getAttribute; p = p.parentNode) {
+      if (p.hasAttribute('data-gone')) out.gone = Math.min(out.gone, whole(p, 'data-gone', 1e9));
+      if (p.getAttribute('data-anim') === 'go') out.go.push({ when: whole(p, 'data-when', el._at || 0), dx: parseFloat(p.getAttribute('data-dx')) || 0, dy: parseFloat(p.getAttribute('data-dy')) || 0 });
+    }
+    if (out.gone > o.last) out.gone = 1e9;
+    return out;
+  }
+  var moved = function (go, till) { var d = [0, 0]; go.forEach(function (g) { if (g.when < till) { d[0] += g.dx; d[1] += g.dy; } }); return d; };
+
+  var things = [];
+  o.shapes.forEach(function (el) {
+    var cls = el.getAttribute('class') || '';
+    if (/\b(shade|shine)\b/.test(cls)) return;
+    var t = { el: el, ghost: /\bghost\b/.test(cls), wash: /\bwash\b/.test(cls), filled: /\bf-/.test(cls) && !/\bghost\b/.test(cls), at: el._at || 0, pts: [], cells: [], weight: /\bthin\b/.test(cls) ? 9 : 22 };
+    try {
+      var len = el.getTotalLength(), m = toBoard.multiply(el.getCTM()), n = Math.min(140, Math.max(4, Math.round(len / 14)));
+      for (var i = 0; i <= n; i++) { var p = el.getPointAtLength(len * i / n).matrixTransform(m); t.pts.push([p.x, p.y]); }
+      var x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+      t.pts.forEach(function (q) { x0 = Math.min(x0, q[0]); x1 = Math.max(x1, q[0]); y0 = Math.min(y0, q[1]); y1 = Math.max(y1, q[1]); });
+      t.big = (x1 - x0) * (y1 - y0) > o.W * o.H * 0.22;
+      if (t.filled && !t.wash) {
+        var back = m.inverse(), pt = svg.createSVGPoint();
+        for (var r = Math.max(0, Math.floor(y0 / C)); r <= Math.min(rows - 1, Math.floor(y1 / C)); r++) for (var c = Math.max(0, Math.floor(x0 / C)); c <= Math.min(cols - 1, Math.floor(x1 / C)); c++) {
+          pt.x = (c + 0.5) * C; pt.y = (r + 0.5) * C;
+          if (el.isPointInFill(pt.matrixTransform(back))) t.cells.push([pt.x, pt.y]);
+        }
+      }
+    } catch (e) { return; }
+    var f = fate(el); t.gone = f.gone; t.go = f.go;
+    things.push(t);
+  });
+  // Writing that stands on things is as much in the way as a line is.
+  o.written.forEach(function (w) {
+    var t = { el: w.el, at: w.el._at || 0, pts: [], cells: [], weight: 34, text: true };
+    for (var y = w.box.y + 6; y <= w.box.y + w.box.h; y += 14) for (var x = w.box.x + 6; x <= w.box.x + w.box.w; x += 14) t.pts.push([x, y]);
+    var f = fate(w.el._target || w.el); t.gone = f.gone; t.go = f.go; things.push(t);
+  });
+
+  var names = o.labels.map(function (tx) {
+    var own = things.filter(function (t) { return !t.text && tx._target.contains(t.el); }), f = fate(own[0] ? own[0].el : tx._target), till = Math.min(f.gone, whole(tx, 'data-gone', 1e9), o.last + 1), d = moved(f.go, till);
+    var line = own.length > 0 && own.every(function (t) { return !t.filled; }), pts = [], seen = [];
+    own.forEach(function (t) { (t.cells.length > 3 ? t.cells.concat(t.pts) : t.pts).forEach(function (p) { pts.push(p); }); });
+    if (pts.length > 160) pts = pts.filter(function (_, i) { return i % Math.ceil(pts.length / 160) === 0; });
+    // What a later thing covers cannot be pointed at.
+    pts.forEach(function (p) {
+      var s = new DOMPoint(p[0], p[1]).matrixTransform(toScreen), hit = document.elementFromPoint(s.x, s.y);
+      if (!hit || tx._target.contains(hit) || hit.tagName === 'text' || !/\bf-/.test(hit.getAttribute('class') || '')) seen.push(p);
+    });
+    if (seen.length > 2) pts = seen;
+    if (!pts.length) { var b = tx._box; pts = [[b.x + b.w / 2, b.y + b.h / 2]]; }
+    var mx = 0, my = 0; pts.forEach(function (p) { mx += p[0] / pts.length; my += p[1] / pts.length; });
+    var half = pts[Math.floor(pts.length / 2)];
+    return { tx: tx, own: own, at: tx._at || 0, till: till, d: d, line: line, mid: [(line ? half[0] : mx) + d[0], (line ? half[1] : my) + d[1]], pts: pts.map(function (p) { return [p[0] + d[0], p[1] + d[1], line ? Math.min(70, 0.3 * Math.hypot(p[0] - half[0], p[1] - half[1])) : 0]; }), box: null };
+  });
+
+  function field(L) {
+    var lines = new Float32Array(cols * rows), fill = new Float32Array(cols * rows), mine = new Uint8Array(cols * rows);
+    things.forEach(function (t) {
+      if (t.wash || t.ghost || t.gone <= L.at || t.at >= L.till) return;
+      var own = L.own.indexOf(t) >= 0, end = moved(t.go, L.till), spots = [[end, t.gone < L.till ? 0.5 : 1]];
+      if (t.go.length && (end[0] || end[1])) spots.push([moved(t.go, L.at + 1), 0.45]);
+      spots.forEach(function (s) {
+        var dx = s[0][0], dy = s[0][1], k = s[1];
+        t.pts.forEach(function (p) { var c = Math.floor((p[0] + dx) / C), r = Math.floor((p[1] + dy) / C); if (c >= 0 && r >= 0 && c < cols && r < rows) { var i = r * cols + c; lines[i] = Math.max(lines[i], t.weight * k * (own ? 0.8 : 1)); } });
+        if (!t.big || own) t.cells.forEach(function (p) { var c = Math.floor((p[0] + dx) / C), r = Math.floor((p[1] + dy) / C); if (c >= 0 && r >= 0 && c < cols && r < rows) { var i = r * cols + c; if (own) mine[i] = 1; else { fill[i] = Math.max(fill[i], 14 * k); mine[i] = 0; } } });
+      });
+    });
+    var sum = new Float64Array((cols + 1) * (rows + 1)), cell = new Float32Array(cols * rows);
+    for (var r = 0; r < rows; r++) for (var c = 0, run = 0; c < cols; c++) { var i = r * cols + c; cell[i] = Math.max(lines[i], fill[i], mine[i] ? 3.4 : 0); run += cell[i]; sum[(r + 1) * (cols + 1) + c + 1] = sum[r * (cols + 1) + c + 1] + run; }
+    return { cell: cell, over: function (x, y, w, h) {
+      var c0 = Math.max(0, Math.floor(x / C)), r0 = Math.max(0, Math.floor(y / C)), c1 = Math.min(cols, Math.ceil((x + w) / C)), r1 = Math.min(rows, Math.ceil((y + h) / C)), k = cols + 1;
+      return sum[r1 * k + c1] - sum[r0 * k + c1] - sum[r1 * k + c0] + sum[r0 * k + c0];
+    } };
+  }
+  var gapTo = function (p, x, y, w, h) { return Math.hypot(Math.max(x - p[0], 0, p[0] - x - w), Math.max(y - p[1], 0, p[1] - y - h)); };
+  function nearest(L, x, y, w, h) { var best = 1e9, at = L.pts[0]; for (var i = 0; i < L.pts.length; i++) { var p = L.pts[i], g = gapTo(p, x, y, w, h) + p[2]; if (g < best) { best = g; at = p; } } return { d: best, p: at }; }
+
+  function find(L) {
+    var bb = L.tx.getBBox(), w = bb.width, h = bb.height, best = null, map = L.map || (L.map = field(L)), x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9, reach = 280;
+    L.pts.forEach(function (p) { x0 = Math.min(x0, p[0]); x1 = Math.max(x1, p[0]); y0 = Math.min(y0, p[1]); y1 = Math.max(y1, p[1]); });
+    var others = names.filter(function (q) { return q !== L && q.box && q.at < L.till && L.at < q.till; }), rivals = names.filter(function (q) { return q !== L && q.at < L.till && L.at < q.till && q.tx._target !== L.tx._target; });
+    // First all round it in big steps, then in small ones about the best place found.
+    scan(Math.max(16, x0 - reach - w), Math.max(14, y0 - reach - h), Math.min(o.W - 16 - w, x1 + reach), Math.min(o.bottom - h, y1 + reach), 20);
+    if (best) scan(Math.max(16, best.x - 15), Math.max(14, best.y - 15), Math.min(o.W - 16 - w, best.x + 15), Math.min(o.bottom - h, best.y + 15), 5);
+    return best;
+    function scan(xa, ya, xb, yb, step) { for (var y = ya; y <= yb; y += step) for (var x = xa; x <= xb; x += step) {
+      if (x - L.d[0] < 6 || x - L.d[0] + w > o.W - 6 || y - L.d[1] < 6) continue;
+      var cost = map.over(x - 5, y - 2, w + 10, h + 4) + 0.22 * map.over(x - 24, y - 18, w + 48, h + 36);
+      if (best && cost >= best.cost) continue;
+      if (others.some(function (q) { var level = Math.abs(y + h / 2 - q.box.y - q.box.h / 2) < h * 0.6 ? 34 : 14; // two names on one line read as one unless there is paper between them
+        return x < q.box.x + q.box.w + level && q.box.x < x + w + level && y < q.box.y + q.box.h + 4 && q.box.y < y + h + 4; })) continue;
+      var n = nearest(L, x, y, w, h), d = n.d, cx = x + w / 2, cy = y + h / 2;
+      cost += d + (d < 9 && d > 0 ? (9 - d) * 3 : 0) + 0.05 * Math.hypot(cx - L.mid[0], cy - L.mid[1]) + (cy > y1 ? 7 : 0) + (cx < x0 ? 3 : 0);
+      // The side the writer asked for, unless something stands there.
+      var side = L.tx._side; if (side && !(side === 'left' ? cx < x0 : side === 'right' ? cx > x1 : side === 'above' ? cy < y0 : cy > y1)) cost += 120;
+      if (best && cost >= best.cost) continue;
+      for (var i = 0; i < rivals.length; i++) { var e = nearest(rivals[i], x, y, w, h).d; if (e < d + 4) cost += 34 + (d - e) * 0.9; }
+      if (d > 30) {
+        cost += 16;
+        var ax = Math.max(x, Math.min(x + w, n.p[0])), ay = Math.max(y, Math.min(y + h, n.p[1])), steps = Math.ceil(Math.hypot(ax - n.p[0], ay - n.p[1]) / C);
+        for (i = 1; i < steps; i++) {
+          var px = ax + (n.p[0] - ax) * i / steps, py = ay + (n.p[1] - ay) * i / steps, v = map.cell[Math.floor(py / C) * cols + Math.floor(px / C)] || 0;
+          if (v > 4) cost += v * 0.5;
+          if (others.some(function (q) { return gapTo([px, py], q.box.x, q.box.y, q.box.w, q.box.h) < 4; })) cost += 60;
+        }
+      }
+      if (!best || cost < best.cost) best = { cost: cost, x: x, y: y, w: w, h: h, d: d, p: n.p };
+    } }
+  }
+  // Placed once in the order they were asked for, then each again knowing where the rest stand.
+  for (var pass = 0; pass < 3; pass++) names.forEach(function (L) {
+    L.box = null; var b = find(L);
+    if (pass === 2 && b && b.cost > 170 && !L.tx._size) { L.tx.style.fontSize = '34px'; var s = find(L); if (s && s.cost < b.cost - 40) b = s; else L.tx.style.fontSize = ''; }
+    L.box = b;
+  });
+  var lost = 0;
+  names.forEach(function (L) {
+    var b = L.box, tx = L.tx;
+    if (!b) { tx.remove(); lost++; return; }
+    var now = tx.getBBox(), dx = L.d[0], dy = L.d[1];
+    tx.setAttribute('x', (b.x - dx - now.x).toFixed(1)); tx.setAttribute('y', (b.y - dy - now.y).toFixed(1));
+    if (b.d <= 30) return;
+    var ax = Math.max(b.x, Math.min(b.x + b.w, b.p[0])), ay = Math.max(b.y + 4, Math.min(b.y + b.h - 4, b.p[1])), px = b.p[0], py = b.p[1], away = Math.hypot(px - ax, py - ay) || 1;
+    // It ends just inside a body, and on a line itself.
+    if (!L.line) { px += (px - ax) / away * 9; py += (py - ay) / away * 9; }
+    var lead = o.make('line', { x1: (ax + (px - ax) / away * 6 - dx).toFixed(1), y1: (ay + (py - ay) / away * 6 - dy).toFixed(1), x2: (px - dx).toFixed(1), y2: (py - dy).toFixed(1), class: 'lead' });
+    o.words.insertBefore(lead, tx); tx._lead = lead;
+  });
+  return lost;
+}
+</script>
+<script>
+const LESSON = /*LESSON*/null;
+// Set when the page is photographed for a check: the board alone, every moving part at rest.
+const SHOOT = /*SHOOT*/false;
+const OVERLAY = Boolean(LESSON && LESSON.overlay);
+if (SHOOT) document.body.classList.add('shoot');
+if (OVERLAY) { document.body.classList.add('overlay'); document.getElementById('board')?.classList.add('overlay'); }
+const NS = 'http://www.w3.org/2000/svg';
+const W = 1600, H = 900;
+const board = document.getElementById('board'), caption = document.getElementById('caption');
+const SHAPES = 'path,line,polyline,polygon,circle,ellipse,rect';
+const make = (name, attrs = {}) => { const el = document.createElementNS(NS, name); for (const k in attrs) el.setAttribute(k, attrs[k]); return el; };
+// Seconds a sentence takes to say at a calm, unhurried teacher pace (~2.05 words/sec, plus a natural breath).
+const estimate = (s) => Math.max(2.1, s.split(/\s+/).length / 2.05 + 0.55);
+
+function md(text) {
+  const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+  const inline = (s) => esc(s).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/`(.+?)`/g, '<code>$1</code>');
+  let html = '', list = false;
+  for (const line of text.split('\n')) {
+    const h = /^(#{1,3})\s+(.*)/.exec(line), li = /^\s*[-*]\s+(.*)/.exec(line);
+    if (!li && list) { html += '</ul>'; list = false; }
+    if (h) html += `<h3>${inline(h[2])}</h3>`;
+    else if (li) { if (!list) { html += '<ul>'; list = true; } html += `<li>${inline(li[1])}</li>`; }
+    else if (line.trim()) html += `<p>${inline(line)}</p>`;
+  }
+  return html + (list ? '</ul>' : '');
+}
+
+/**
+ * One scene made ready. The writer gives shapes with classes and words with
+ * no positions; the paper, the wobble of the hand, the arrowheads and where
+ * every word stands are decided here, then each element gets its slot in time.
+ */
+function prepare(scene) {
+  const tmpl = document.createElement('template');
+  tmpl.innerHTML = String(scene.svg || '');
+  const svg = tmpl.content.querySelector('svg');
+  // Only drawing survives. Every other element and attribute a model wrote is dropped inside the inert template before anything enters the document.
+  if (!svg) {
+    const empty = document.createElementNS(NS, 'svg');
+    empty.setAttribute('viewBox', `0 0 ${W} ${H}`);
+    empty.setAttribute('preserveAspectRatio', 'xMidYMid meet');
+    board.replaceChildren(empty);
+    return { svg: empty, items: [], anims: [], starts: [], duration: 0, pen: make('g'), facts: { shapes: 0, labels: 0, eqs: 0, lostLabels: 0, x0: 0, y0: 0, x1: 0, y1: 0, longestLabelWords: 0, motion: [] } };
+  }
+  const TAGS = new Set(['svg', 'g', 'path', 'line', 'polyline', 'polygon', 'circle', 'ellipse', 'rect', 'text', 'tspan']);
+  const ATTRS = new Set(['class', 'id', 'd', 'points', 'x', 'y', 'x1', 'y1', 'x2', 'y2', 'cx', 'cy', 'r', 'rx', 'ry', 'width', 'height', 'viewBox']);
+  for (const a of [...svg.attributes]) if (!ATTRS.has(a.name) && !/^data-[a-z-]+$/.test(a.name)) svg.removeAttribute(a.name);
+  for (const el of [...svg.querySelectorAll('*')]) {
+    if (!TAGS.has(el.tagName.toLowerCase())) { el.remove(); continue; }
+    for (const a of [...el.attributes]) if (!ATTRS.has(a.name) && !/^data-[a-z-]+$/.test(a.name)) el.removeAttribute(a.name);
+  }
+  const notes = document.createTreeWalker(svg, NodeFilter.SHOW_COMMENT); const gone = [];
+  while (notes.nextNode()) gone.push(notes.currentNode);
+  for (const c of gone) c.remove();
+  svg.setAttribute('viewBox', `0 0 ${W} ${H}`); svg.setAttribute('preserveAspectRatio', 'xMidYMid meet');
+  if (OVERLAY && LESSON?.backdropUrl && /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(LESSON.backdropUrl)) {
+    const img = document.createElement('img');
+    img.className = 'backdrop-underlay';
+    img.src = LESSON.backdropUrl;
+    board.replaceChildren(img, svg);
+  } else {
+    board.replaceChildren(svg);
+  }
+  const last = scene.say.length - 1;
+  const atOf = (el) => { const a = el.closest('[data-at]'); const n = a ? parseInt(a.getAttribute('data-at'), 10) : 0; return Math.min(Math.max(isNaN(n) ? 0 : n, 0), last); };
+  const shapes = [...svg.querySelectorAll(SHAPES)], texts = [...svg.querySelectorAll('text')];
+  for (const el of shapes) el._at = atOf(el);
+
+  for (const s of shapes) {
+    const cls = s.getAttribute('class') || '';
+    for (const a of ['style', 'stroke', 'fill', 'stroke-width', 'filter', 'marker-end', 'marker-start', 'opacity']) s.removeAttribute(a);
+    if (!/\b(ink|arrow|shade|shine)\b/.test(cls)) s.setAttribute('class', cls + ' ink');
+    if (/\barrow\b/.test(cls)) s._head = `url(#head-${(/\ba-(blue|red|orange|green|grey|ink)\b/.exec(cls) || [, 'ink'])[1]})`;
+    s._dash = /\bdash\b/.test(cls);
+  }
+  // Boxes in board units, whatever groups an element sits in.
+  const inv = svg.getScreenCTM().inverse();
+  const boxOf = (el) => { const r = el.getBoundingClientRect(); const p = new DOMPoint(r.left, r.top).matrixTransform(inv), q = new DOMPoint(r.right, r.bottom).matrixTransform(inv); return { x: p.x, y: p.y, w: q.x - p.x, h: q.y - p.y }; };
+  const allBoxes = shapes.map((el) => ({ el, ...boxOf(el) }));
+  // What a word must keep clear of: the area of a filled shape, but only the line itself of an unfilled one
+  // (the box of a wire loop or a long arrow is mostly empty paper, and a label belongs in it).
+  const filled = (el) => /\bf-/.test(el.getAttribute('class') || '');
+  const shapeBoxes = allBoxes.filter((b) => filled(b.el) && b.w * b.h < W * H * 0.22);
+  const linePts = [];
+  for (const el of shapes) {
+    if (filled(el) || /\b(shade|shine)\b/.test(el.getAttribute('class') || '')) continue;
+    try {
+      const len = el.getTotalLength(), m = svg.getCTM().inverse().multiply(el.getCTM()), steps = Math.min(60, Math.max(4, Math.round(len / 30)));
+      for (let i = 0; i <= steps; i++) { const p = el.getPointAtLength(len * i / steps).matrixTransform(m); linePts.push(p); }
+    } catch {}
+  }
+  const facts = { shapes: shapes.length, labels: 0, eqs: 0, lostLabels: 0, x0: Math.round(Math.min(...allBoxes.map((b) => b.x))), y0: Math.round(Math.min(...allBoxes.map((b) => b.y))), x1: Math.round(Math.max(...allBoxes.map((b) => b.x + b.w))), y1: Math.round(Math.max(...allBoxes.map((b) => b.y + b.h))), longestLabelWords: 0, motion: [] };
+
+  // One hand: the drawing sits in a layer that wobbles; the words stand above it, steady.
+  const defs = make('defs');
+  const filter = make('filter', { id: 'hand', filterUnits: 'userSpaceOnUse', x: -20, y: -20, width: W + 40, height: H + 40 });
+  filter.append(make('feTurbulence', { type: 'fractalNoise', baseFrequency: '0.011', numOctaves: 2, seed: 7, result: 'n' }), make('feDisplacementMap', { in: 'SourceGraphic', in2: 'n', scale: 9, xChannelSelector: 'R', yChannelSelector: 'G' }));
+  defs.append(filter);
+  for (const [name, colour] of [['blue', '#2f6fd0'], ['red', '#d2553f'], ['orange', '#e58a1f'], ['green', '#3d9446'], ['grey', '#7b8291'], ['ink', '#2b2f3a']]) {
+    const marker = make('marker', { id: 'head-' + name, viewBox: '0 0 12 12', refX: 9, refY: 6, markerWidth: 5, markerHeight: 5, orient: 'auto-start-reverse' });
+    marker.append(make('path', { d: 'M1 1 L11 6 L1 11', fill: 'none', stroke: colour, 'stroke-width': 2.4, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }));
+    defs.append(marker);
+  }
+  const art = make('g', { filter: 'url(#hand)' }), words = make('g');
+  art.append(...svg.childNodes);
+  svg.append(defs, art, words);
+
+  // The words: at most two per label, where each stands is found in empty paper next to what it names.
+  const taken = [];
+  const hits = (a, b) => Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x) > 0 && Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y) > 0;
+  const over = (a, b) => Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
+  const put = (el, x, y, room) => {
+    let b = el.getBBox();
+    if (room && b.width > room) { el.style.fontSize = Math.max(22, parseFloat(getComputedStyle(el).fontSize) * room / b.width) + 'px'; b = el.getBBox(); }
+    el.setAttribute('x', x - b.x); el.setAttribute('y', y - b.y);
+    const box = { x: x - 6, y: y - 3, w: b.width + 12, h: b.height + 6 }; taken.push(box); return box;
+  };
+  const kept = [], boxAt = (el) => { const b = el.getBBox(), m = svg.getCTM().inverse().multiply(el.getCTM()), p = new DOMPoint(b.x, b.y).matrixTransform(m), q = new DOMPoint(b.x + b.width, b.y + b.height).matrixTransform(m); return { x: Math.min(p.x, q.x), y: Math.min(p.y, q.y), w: Math.abs(q.x - p.x), h: Math.abs(q.y - p.y) }; };
+  for (const tx of texts) {
+    const own = tx.hasAttribute('data-at') ? atOf(tx) : null;
+    const id = (tx.getAttribute('data-for') || '').replace(/[^\w-]/g, '');
+    const target = id ? svg.querySelector(`[id="${id}"]`) : null;
+    const str = (tx.textContent || '').trim().replace(/\s+/g, ' ');
+    const isEq = /\beq\b/.test(tx.getAttribute('class') || '');
+    // A word that belongs ON its shape (the number on a card): centred on it, and it moves with it.
+    const isOn = !isEq && /\bon\b/.test(tx.getAttribute('class') || '');
+    tx.remove();
+    if (!str || (!isEq && !target)) { if (str) facts.lostLabels++; continue; }
+    if (!isEq) facts.longestLabelWords = Math.max(facts.longestLabelWords, str.split(' ').length);
+    const el = make('text', { class: isEq ? 'eq' : isOn ? 'on' : 'label', x: 0, y: 0 });
+    el.textContent = isEq ? str : str.split(' ').slice(0, 3).join(' ');
+    if (tx.hasAttribute('data-gone')) el.setAttribute('data-gone', tx.getAttribute('data-gone'));
+    el._target = target; el._line = parseInt(tx.getAttribute('data-line'), 10); el._size = Math.min(90, parseFloat(tx.getAttribute('data-size') || '') || 0); el._side = tx.getAttribute('data-side');
+    if (!isEq && !isOn) { const own = str.split(' ').slice(0, 6).join(' '); el.textContent = own; if (!el._size && own.length > 18) el._size = 36; }
+    if (el._size) { el.style.fontSize = el._size + 'px'; if (isOn) el.textContent = str; }
+    // Measured before any writing joins it: a group's box would otherwise stretch to where the word was first put.
+    if (target) el._box = target._own ?? (target._own = boxOf(target));
+    if (isOn && /\bghost\b/.test(target.getAttribute('class') || '')) { el.style.strokeWidth = '8px'; el.style.fontWeight = '500'; }
+    const inside = target ? (target.matches(SHAPES) ? [target] : [...target.querySelectorAll(SHAPES)]) : [];
+    el._after = inside[inside.length - 1] ?? null;
+    el._at = own ?? (inside.length ? Math.max(...inside.map((s) => s._at)) : last);
+    if (isOn) { if (target.matches(SHAPES)) target.parentNode.insertBefore(el, target.nextSibling); else target.append(el); } else words.append(el);
+    kept.push(el);
+  }
+  const eqs = kept.filter((el) => el.getAttribute('class') === 'eq'), rows = Math.min(5, Math.max(0, ...eqs.map((el, i) => (el._line = Number.isFinite(el._line) ? el._line : i % 5) + 1))), high = rows > 3 ? 222 / rows : 74;
+  if (rows > 3) for (const el of eqs) el.style.fontSize = Math.round(60 * high / 74) + 'px';
+  for (const el of kept) if (el.getAttribute('class') === 'eq' && !eqs.includes(el)) el.remove();
+  eqs.forEach((el, i) => { const top = H - 14 - (rows - el._line) * high; const w = Math.min(el.getBBox().width, 1400); put(el, W / 2 - w / 2, top, 1400); });
+  const bottom = H - 14 - rows * high - 8;
+  kept.sort((a, b) => (b.getAttribute('class') === 'on') - (a.getAttribute('class') === 'on'));
+  for (const tx of kept) {
+    if (tx.getAttribute('class') === 'on') {
+      const o = tx._box, room = Math.max(30, o.w - (tx._size ? 4 : 16)), tall = Math.max(26, o.h * 0.96), full = tx._size || 58; let ob = tx.getBBox();
+      const fit = Math.min(1, room / ob.width, tall / ob.height);
+      if (fit < 1) { tx.style.fontSize = Math.max(16, full * fit) + 'px'; ob = tx.getBBox(); }
+      put(tx, o.x + o.w / 2 - ob.width / 2, o.y + o.h / 2 - ob.height / 2, 0);
+      continue;
+    }
+  }
+  facts.lostLabels += placeLabels({ svg, words, shapes, W, H, bottom, make, last, labels: kept.filter((el) => el.getAttribute('class') === 'label'), written: kept.filter((el) => el.getAttribute('class') === 'on').map((el) => ({ el, box: boxAt(el) })) });
+  const labels = kept.filter((el) => el.isConnected);
+  facts.labels = labels.filter((el) => el.getAttribute('class') !== 'eq').length; facts.eqs = eqs.length;
+
+  // Time. Each sentence has its slot; inside it the hand draws in order, a label right after what it names.
+  const starts = []; let acc = 0;
+  for (const s of scene.say) { starts.push(acc); acc += estimate(s); }
+  const items = [];
+  for (let at = 0; at <= last; at++) {
+    const list = [];
+    const mine = labels.filter((l) => l._at === at);
+    for (const s of shapes.filter((x) => x._at === at)) {
+      let len = 100; try { len = Math.max(20, s.getTotalLength()); } catch {}
+      s._len = len; if (!s._dash) s.style.strokeDasharray = `${len} ${len}`;
+      list.push({ el: s, len: /\b(shade|shine|ghost)\b/.test(s.getAttribute('class') || '') ? 24 : Math.min(len, 1400) });
+      for (const l of mine) if (l._after === s) list.push({ el: l, len: l.textContent.length * 30 + 60 });
+    }
+    for (const l of mine) if (!list.some((x) => x.el === l)) list.push({ el: l, len: l.textContent.length * 30 + 60 });
+    const total = list.reduce((sum, x) => sum + x.len, 0) || 1;
+    const span = estimate(scene.say[at]) * 0.82;
+    let t = starts[at];
+    for (const x of list) { x.el._t0 = t; x.el._t1 = t + span * x.len / total; t = x.el._t1; x.el._full = x.el.tagName === 'text' ? x.el.textContent : null; items.push(x.el); }
+  }
+  const anims = [...art.querySelectorAll('[data-anim]')].map((el) => {
+    const kind = el.getAttribute('data-anim');
+    const inside = el.matches(SHAPES) ? [el] : [...el.querySelectorAll(SHAPES)];
+    const b = el.getBBox ? el.getBBox() : { x: 0, y: 0, width: 0, height: 0 };
+    const a = { el, kind, ready: Math.max(0, ...inside.map((s) => s._t1 ?? 0)), base: el.getAttribute('transform') || '', cx: +(el.getAttribute('data-cx') ?? b.x + b.width / 2), cy: +(el.getAttribute('data-cy') ?? b.y + b.height / 2) };
+    if (kind === 'flow' && el.getTotalLength) {
+      a.len = el.getTotalLength();
+      a.dots = [...Array(Math.min(12, Math.max(2, +(el.getAttribute('data-count') ?? 6))))].map(() => {
+        const own = /\b[af]-(blue|red|orange|green|yellow|grey|purple|brown|pink)\b/.exec(el.getAttribute('class') || '');
+        const c = make('circle', { r: 10, class: 'ink f-' + (el.getAttribute('data-color') || (own ? own[1] : 'grey')) }); c.style.opacity = 0; c.style.strokeWidth = 3;
+        el.parentNode.insertBefore(c, el.nextSibling); return c;
+      });
+    }
+    return a;
+  });
+  const pen = make('g'); pen.innerHTML = '<path d="M0 0 L7 -24 L56 -112 L78 -100 L29 -12 Z" fill="#f2b33d" stroke="#2b2f3a" stroke-width="3" stroke-linejoin="round"/><path d="M0 0 L7 -24 L29 -12 Z" fill="#2b2f3a"/>';
+  pen.style.opacity = 0; svg.append(pen);
+  // Written onto the drawing itself, so the board can play it without knowing how it was made.
+  for (const el of items) {
+    el.setAttribute('data-t0', el._t0.toFixed(2)); el.setAttribute('data-t1', el._t1.toFixed(2));
+    if (el.tagName === 'text') { el.setAttribute('data-full', el._full); if (el._lead) { el._lead.setAttribute('data-lead', '1'); el._lead.setAttribute('data-t0', el._t0.toFixed(2)); } }
+    else { el.setAttribute('data-len', el._len.toFixed(1)); if (el._head) el.setAttribute('data-head', el._head); if (el._dash) el.setAttribute('data-dash', '1'); }
+  }
+  anims.forEach((a, k) => {
+    a.el.setAttribute('data-ready', a.ready.toFixed(2)); a.el.setAttribute('data-acx', String(a.cx)); a.el.setAttribute('data-acy', String(a.cy));
+    if (a.dots) { a.el.setAttribute('data-flow', String(k)); a.el.setAttribute('data-flowlen', a.len.toFixed(1)); a.dots.forEach((d, i) => { d.setAttribute('data-dot', String(k)); d.setAttribute('data-i', String(i)); d.setAttribute('data-n', String(a.dots.length)); }); }
+  });
+  const beat = (el, name) => starts[Math.min(last, Math.max(0, parseInt(el.getAttribute(name), 10) || 0))] ?? 0;
+  for (const el of art.querySelectorAll('[data-anim="go"]')) { const own = +(el.getAttribute('data-ready') ?? 0); el.setAttribute('data-go-t', Math.max(own, el.hasAttribute('data-when') ? beat(el, 'data-when') : own).toFixed(2)); }
+  for (const el of svg.querySelectorAll('[data-gone]')) if (parseInt(el.getAttribute('data-gone'), 10) <= last) el.setAttribute('data-gone-t', beat(el, 'data-gone').toFixed(2));
+  // A name goes where the thing it names goes.
+  for (const l of labels) if (l._target) for (const w of [l, l._lead]) {
+    if (!w) continue;
+    const out = l._target.closest('[data-gone-t]'), own = l.getAttribute('data-gone-t'); if (out || own) w.setAttribute('data-gone-t', Math.min(out ? +out.getAttribute('data-gone-t') : 1e9, own ? +own : 1e9).toFixed(2));
+  }
+  for (const l of labels) if (l._target && !art.contains(l)) for (let go = l._target.closest('[data-anim="go"]'); go; go = go.parentNode.closest('[data-anim="go"]')) {
+    const g = make('g'); for (const a of ['anim', 'dx', 'dy', 'go-t', 'secs']) if (go.hasAttribute('data-' + a)) g.setAttribute('data-' + a, go.getAttribute('data-' + a));
+    const inner = l._wrap ?? l; inner.parentNode.insertBefore(g, inner); if (l._lead && !l._wrap) g.append(l._lead); g.append(inner); l._wrap = g;
+  }
+  pen.setAttribute('data-pen', '1'); svg.setAttribute('data-duration', acc.toFixed(2));
+  facts.motion = anims.map((a) => a.kind);
+  return { svg, items, anims, starts, duration: acc, pen, facts };
+}
+
+function renderAt(state, t) {
+  let tip = null;
+  for (const el of state.items) {
+    const p = t <= el._t0 ? 0 : t >= el._t1 ? 1 : (t - el._t0) / (el._t1 - el._t0);
+    if (el.tagName === 'text') {
+      el.style.opacity = p > 0 ? 1 : 0;
+      el.textContent = el._full.slice(0, Math.ceil(el._full.length * p));
+      if (el._lead) el._lead.style.opacity = p > 0 ? 1 : 0;
+      continue;
+    }
+    el.style.opacity = p > 0 ? 1 : 0;
+    if (!el._dash) el.style.strokeDashoffset = el._len * (1 - p);
+    el.style.fillOpacity = p < 0.7 ? 0 : (p - 0.7) / 0.3;
+    if (el._head) { if (p >= 1) el.setAttribute('marker-end', el._head); else el.removeAttribute('marker-end'); }
+    if (p > 0 && p < 1) { try { tip = el.getPointAtLength(el._len * p).matrixTransform(state.svg.getCTM().inverse().multiply(el.getCTM())); } catch {} }
+  }
+  if (tip) { state.pen.setAttribute('transform', `translate(${tip.x} ${tip.y})`); state.pen.style.opacity = 1; } else state.pen.style.opacity = 0;
+  playMotion(state.svg, t, SHOOT);
+}
+
+let index = 0, state = null, raf = 0, playing = false, timer = 0;
+function show(i, t = 0) {
+  index = Math.max(0, Math.min(LESSON.scenes.length - 1, i));
+  state = prepare(LESSON.scenes[index]);
+  renderAt(state, t);
+  caption.textContent = LESSON.scenes[index].say[Math.max(0, state.starts.findLastIndex((s) => s <= t))] ?? '';
+  document.getElementById('where').textContent = ` ${index + 1} / ${LESSON.scenes.length} `;
+}
+/** For screenshots: scene i at t seconds (a large t for its finished state). */
+window.renderScene = (i, t) => { stop(); show(i, Math.min(t, 1e5)); return LESSON.scenes.length; };
+
+// The voice drives the clock: a sentence's drawing starts when it is heard. Without a voice, a timer stands in.
+function playScene(i) {
+  show(i);
+  const say = LESSON.scenes[index].say;
+  let k = 0, base = 0, since = performance.now();
+  const tick = () => { if (!playing) return; renderAt(state, Math.min(base + (performance.now() - since) / 1000, (state.starts[k + 1] ?? state.duration + 3) - 0.01)); raf = requestAnimationFrame(tick); };
+  const begin = () => { base = state.starts[k]; since = performance.now(); caption.textContent = say[k]; };
+  const speak = () => {
+    if (!playing) return;
+    if (k >= say.length) { timer = setTimeout(() => { if (playing && index < LESSON.scenes.length - 1) playScene(index + 1); else stop(); }, 1400); return; }
+    const done = () => { k++; speak(); };
+    if (document.getElementById('voice').checked && window.speechSynthesis) {
+      const u = new SpeechSynthesisUtterance(say[k]); u.rate = 1; u.onstart = begin; u.onend = done; u.onerror = done; speechSynthesis.speak(u);
+    } else { begin(); timer = setTimeout(done, estimate(say[k]) * 1000); }
+  };
+  cancelAnimationFrame(raf); raf = requestAnimationFrame(tick); speak();
+}
+function stop() { playing = false; clearTimeout(timer); window.speechSynthesis?.cancel(); document.getElementById('play').textContent = '▶ Play'; }
+document.getElementById('play').onclick = () => { if (playing) return stop(); playing = true; document.getElementById('play').textContent = '■ Stop'; playScene(index); };
+document.getElementById('prev').onclick = () => { stop(); show(index - 1, 1e5); };
+document.getElementById('next').onclick = () => { stop(); show(index + 1, 1e5); };
+document.getElementById('toggleNotes').onclick = () => { document.getElementById('wrap').classList.toggle('nonotes'); show(index, 1e5); };
+
+document.title = LESSON.title;
+const notesEl = document.getElementById('notes');
+notesEl.innerHTML = md(String(LESSON.notes || ''));
+const notesHeading = document.createElement('h3');
+notesHeading.textContent = String(LESSON.title || '');
+notesEl.prepend(notesHeading);
+const m = LESSON.meta || {};
+document.getElementById('meta').textContent = `${m.model} · first scene ${m.firstSceneS?.toFixed?.(0)}s · all ${m.totalS?.toFixed?.(0)}s · $${m.costUsd?.toFixed?.(4)}`;
+document.fonts.ready.then(() => {
+  if (LESSON.scenes.length) show(0, 1e5);
+  if (!SHOOT) return;
+  const minShapes = OVERLAY ? 1 : 4;
+  // The same protocol as a 3D scene's check page (src/scene/browser.ts): what was drawn, measured, then each scene posed for its photograph.
+  window.__scene = {
+    report() { try { const st = prepare(LESSON.scenes[0]); return { meshes: st.facts.shapes, steps: 1, radius: 1, says: [JSON.stringify(st.facts), st.svg.outerHTML, String(st.duration)], problem: st.facts.shapes < minShapes ? 'almost nothing was drawn' : '' }; } catch (err) { return { meshes: 0, steps: 0, radius: 1, says: [], problem: 'it could not be drawn: ' + String(err.message || err) }; } },
+    at(i, t, still = true) { if (state && index === i && state.svg.isConnected) renderAt(state, t); else show(i, t); if (!still) playMotion(state.svg, t, false); return state.starts.concat(state.duration); },
+    sheet() {
+      const { say } = LESSON.scenes[0], cols = say.length > 1 ? 2 : 1, wide = cols > 1 ? 800 : 1200, high = Math.round(wide * 9 / 16), grid = document.createElement('div');
+      grid.style.cssText = `position:absolute;left:0;top:0;z-index:99;background:#23252d;display:grid;gap:8px;grid-template-columns:repeat(${cols},${wide}px)`;
+      // One drawing for every picture, prepared while nothing covers the paper: the names must stand where the student will see them.
+      const st = prepare(LESSON.scenes[0]);
+      document.body.append(grid);
+      for (let k = 0; k < say.length; k++) {
+        renderAt(st, k === say.length - 1 ? 1e5 : (st.starts[k + 1] ?? 1e5) - 0.02); st.pen.style.opacity = 0;
+        const cell = document.createElement('div'), tag = document.createElement('div'); cell.style.cssText = `position:relative;width:${wide}px;height:${high}px;overflow:hidden;background:#fbf8ef`;
+        tag.textContent = String(k + 1); tag.style.cssText = 'position:absolute;left:0;top:0;padding:2px 12px;background:#23252d;color:#fff;font:600 20px system-ui';
+        const svg = st.svg.cloneNode(true); svg.style.cssText = 'position:static;width:100%;height:100%;display:block'; svg.style.fontFamily = getComputedStyle(st.svg).fontFamily; cell.append(svg, tag); grid.append(cell);
+      }
+      const rows = Math.ceil(say.length / cols);
+      return [cols * wide + (cols - 1) * 8, rows * high + (rows - 1) * 8];
+    },
+    pose(i) { show(i, 1e5); caption.textContent = LESSON.scenes[i].say.map((x, k) => (k + 1) + '. ' + x).join('  '); return true; },
+  };
+  window.__sceneReady = true;
+});
+</script>
+</body>
+</html>

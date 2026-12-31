@@ -1,0 +1,77 @@
+/* How a drawing looks in your page: put it inside an element with class="drawing", and set --paper to your background. */
+@font-face { font-family: 'Kit Hand'; src: url('./hand.woff2') format('woff2'); font-display: block; }
+.drawing svg { font-family:'Kit Hand','Segoe Print','Comic Sans MS',cursive }
+.drawing svg .ink, .drawing svg .arrow { fill:none;stroke:#2b2f3a;stroke-width:5;stroke-linecap:round;stroke-linejoin:round }
+.drawing svg .thin { stroke-width:2.6;stroke:#7b8291 }
+.drawing svg .dash { stroke-dasharray:16 14 }
+.drawing svg .f-blue { fill:#a9cdf5;stroke:#2f6fd0 }
+.drawing svg .f-red { fill:#f6b7ad;stroke:#d2553f }
+.drawing svg .f-orange { fill:#f8cf9a;stroke:#dd8420 }
+.drawing svg .f-green { fill:#b5e0b0;stroke:#3d9446 }
+.drawing svg .f-yellow { fill:#f6e79a;stroke:#b8960f }
+.drawing svg .f-grey { fill:#dcdcd8;stroke:#6f7480 }
+.drawing svg .f-purple { fill:#d5c2f2;stroke:#7a52c7 }
+.drawing svg .f-brown { fill:#dcc0a0;stroke:#8a5a2b }
+.drawing svg .f-pink { fill:#f7c6dc;stroke:#c9517f }
+.drawing svg .f-white { fill:#fff;stroke:#2b2f3a }
+.drawing svg .f-dark { fill:#4a4f5c;stroke:#2b2f3a }
+.drawing svg .arrow { stroke-width:7 }
+.drawing svg .ink.wash { stroke: none; }
+.drawing svg .wash.f-blue { fill: #dfecfa; }
+.drawing svg .wash.f-green { fill: #dcefd8; }
+.drawing svg .wash.f-brown { fill: #efe2d2; }
+.drawing svg .wash.f-yellow { fill: #fbf3cf; }
+.drawing svg .wash.f-orange { fill: #fcead2; }
+.drawing svg .wash.f-red { fill: #fae0db; }
+.drawing svg .wash.f-pink { fill: #fbe5ee; }
+.drawing svg .wash.f-purple { fill: #ebe2f8; }
+.drawing svg .wash.f-grey { fill: #ececea; }
+.drawing svg .wash.f-white { fill: #fbf8ef; }
+.drawing svg .shade { fill:rgba(35,40,70,.17);stroke:none }
+.drawing svg .shine { fill:rgba(255,255,255,.6);stroke:none }
+.drawing svg .ghost, .drawing svg .ink.ghost { fill:none;stroke:none }
+.drawing svg .a-blue { stroke:#2f6fd0 }
+.drawing svg .a-red { stroke:#d2553f }
+.drawing svg .a-orange { stroke:#e58a1f }
+.drawing svg .a-green { stroke:#3d9446 }
+.drawing svg .a-grey { stroke:#7b8291 }
+.drawing svg .a-ink { stroke:#2b2f3a }
+.drawing svg .lead { stroke:#9aa0ab;stroke-width:2.2;fill:none }
+.drawing svg text { fill:#2b2f3a;stroke:var(--paper, #fbf8ef);stroke-width:9;paint-order:stroke;stroke-linejoin:round }
+.drawing svg .label { font-size:42px }
+.drawing svg .on { font-size:58px;font-weight:700;stroke-width:0 }
+.drawing svg .eq { font-size:60px;font-weight:700;fill:#2f4fa8 }
+
+/* The sheet of paper and what floats over it. Give the element you mount on a size. */
+.sketchpad { --paper: #fbf8ef; --sp-ink: #23262f; --sp-soft: #6a6f7c; --sp-blue: #2f5fc4; position: relative; overflow: hidden; background: var(--paper); color: var(--sp-ink); font: 16px/1.45 system-ui, 'Segoe UI', sans-serif; outline: none; }
+.sketchpad [hidden] { display: none !important; }
+.sp-stage { position: absolute; inset: 0; touch-action: none; cursor: grab; background-image: radial-gradient(#d9d2bf 1px, transparent 1.4px); background-size: 26px 26px; }
+.sp-stage:active { cursor: grabbing; }
+.sp-world { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+.sp-title { position: absolute; left: 0; margin: 0; width: max-content; font: 400 68px/1.1 'Kit Hand', 'Segoe Print', 'Comic Sans MS', cursive; color: var(--sp-ink); white-space: nowrap; }
+.sp-card { position: absolute; margin: 0; width: 1600px; height: 900px; background: var(--paper); border-radius: 22px; box-shadow: 0 0 0 3px #e6dfcd; overflow: hidden; }
+.sp-card.sp-on { box-shadow: 0 0 0 5px #c9d6f1; }
+.sp-card > svg { display: block; width: 100%; height: 100%; }
+.sp-model { background: #fff; }
+.sp-model img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.sp-model iframe { position: absolute; left: 0; top: 0; border: 0; transform-origin: 0 0; background: #fff; }
+.sp-pending { display: grid; place-items: center; background: transparent; box-shadow: none; border: 5px dashed #d5ccb5; box-sizing: border-box; font: 60px 'Kit Hand', 'Segoe Print', cursive; color: #8b8570; }
+.sp-pending span::after { content: '…'; animation: sp-wait 1.4s infinite; }
+@keyframes sp-wait { 50% { opacity: 0.15; } }
+.sp-doubt { position: absolute; right: 24px; top: 24px; max-width: 760px; background: #fff3d6; border: 3px solid #d9a63a; border-radius: 16px; padding: 14px 22px; font-size: 30px; line-height: 1.35; }
+.sp-doubt summary { cursor: pointer; font-weight: 600; } .sp-doubt p { margin: 12px 0 4px; }
+.sp-bar { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); width: min(920px, calc(100% - 24px)); box-sizing: border-box; display: flex; align-items: center; gap: 6px; padding: 8px 10px; border-radius: 18px; background: #fffffff2; box-shadow: 0 0 0 1px #0000001a, 0 8px 28px #0000001f; }
+.sp-mid { flex: 1; min-width: 0; padding: 0 8px; }
+.sp-say { margin: 0 0 6px; min-height: 2.9em; display: flex; align-items: center; }
+.sp-dots { display: flex; gap: 4px; }
+.sp-dot { all: unset; flex: 1; max-width: 60px; height: 14px; cursor: pointer; display: flex; align-items: center; } .sp-dot.first:not(:first-child) { margin-left: 8px; }
+.sp-dot::after { content: ''; width: 100%; height: 5px; border-radius: 9px; background: #d9dce3; } .sp-dot.done::after { background: #9db7ea; } .sp-dot.on::after { background: var(--sp-blue); }
+.sp-btn { flex: none; display: grid; place-items: center; width: 44px; height: 44px; border: 0; border-radius: 12px; background: transparent; color: var(--sp-ink); font: 600 15px system-ui, sans-serif; cursor: pointer; }
+.sp-btn:hover { background: #0000000f; } .sp-btn:disabled { opacity: 0.3; cursor: default; }
+.sp-btn.sp-play { background: var(--sp-blue); color: #fff; border-radius: 50%; } .sp-btn.sp-play:hover { background: #274fa6; }
+.sp-start { position: absolute; left: 50%; top: 45%; transform: translate(-50%, -50%); display: flex; align-items: center; gap: 10px; padding: 16px 30px 16px 22px; border: 0; border-radius: 99px; background: var(--sp-blue); color: #fff; font: 600 20px system-ui, sans-serif; cursor: pointer; box-shadow: 0 10px 30px #00000033; }
+.sp-start:hover { background: #274fa6; }
+.sp-note { position: absolute; left: 50%; top: 12px; transform: translateX(-50%); margin: 0; max-width: min(620px, calc(100% - 32px)); padding: 10px 16px; border-radius: 12px; background: var(--sp-ink); color: #fff; font-size: 15px; }
+.sketchpad :is(button, summary):focus-visible { outline: 3px solid var(--sp-blue); outline-offset: 2px; }
+@media (max-width: 640px) { .sp-bar { flex-wrap: wrap; justify-content: center; } .sp-mid { order: -1; flex-basis: 100%; padding: 4px 6px 0; } .sp-say { min-height: 4.3em; font-size: 15px; } }
+@media (prefers-reduced-motion: reduce) { .sp-pending span::after { animation: none; } }

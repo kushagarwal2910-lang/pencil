@@ -1,0 +1,10 @@
+{
+  "name": "sketchpad",
+  "description": "A skill that answers any question, file or link with a drawn, spoken lesson or a 3D model, using any AI model",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22.18" },
+  "scripts": { "start": "node app/server.mjs" },
+  "dependencies": { "pdfjs-dist": "6.5.438" }
+}

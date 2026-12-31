@@ -1,0 +1,368 @@
+<!doctype html><html><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:">
+<style>
+  /* The stage is the board: solid white, like the lesson it belongs to. What
+     floats over it is dense glass. */
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #ffffff; color: #e3e3e3; font: 15px/1.5 'Google Sans', 'Segoe UI', system-ui, -apple-system, sans-serif; }
+  canvas { display: block; touch-action: none; cursor: grab; }
+  canvas:active { cursor: grabbing; }
+  .glass { background: rgba(20, 22, 28, 0.86); border: 1px solid rgba(255, 255, 255, 0.17); box-shadow: 0 10px 30px rgba(0, 0, 0, 0.26), inset 0 1px 0 rgba(255, 255, 255, 0.07); -webkit-backdrop-filter: blur(20px) saturate(150%); backdrop-filter: blur(20px) saturate(150%); }
+  #bar { position: fixed; left: 14px; right: 14px; bottom: 14px; max-width: 880px; margin: 0 auto; display: flex; gap: 12px; align-items: center; padding: 10px 12px; border-radius: 20px; }
+  #mid { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+  #say { min-height: 3em; display: flex; align-items: center; color: #e3e3e3; }
+  #dots { display: flex; gap: 6px; align-items: center; }
+  #dots button { all: unset; cursor: pointer; width: 22px; height: 14px; display: flex; align-items: center; }
+  #dots button::after { content: ''; display: block; width: 100%; height: 4px; border-radius: 999px; background: rgba(255, 255, 255, 0.22); transition: background 0.2s; }
+  #dots button.done::after { background: rgba(138, 180, 248, 0.5); }
+  #dots button.on::after { background: #8ab4f8; }
+  #dots button:focus-visible { outline: 2px solid #8ab4f8; outline-offset: 3px; border-radius: 4px; }
+  #count { color: #9aa0a6; font-size: 12px; margin-left: 6px; white-space: nowrap; }
+  button.ctl { font: inherit; font-weight: 600; color: #131314; background: #8ab4f8; border: 0; border-radius: 999px; padding: 8px 18px; cursor: pointer; min-height: 44px; white-space: nowrap; transition: background 0.15s, opacity 0.15s; }
+  button.ctl:hover { background: #a3c4fa; }
+  button.ctl.quiet { background: rgba(255, 255, 255, 0.07); color: #e3e3e3; border: 1px solid rgba(255, 255, 255, 0.17); }
+  button.ctl.quiet:hover { background: rgba(255, 255, 255, 0.13); }
+  button.ctl.quiet[aria-pressed="true"] { color: #8ab4f8; border-color: rgba(138, 180, 248, 0.6); }
+  button.ctl:disabled { opacity: 0.35; cursor: default; }
+  button.ctl:focus-visible { outline: 3px solid #8ab4f8; outline-offset: 2px; }
+  #top { position: fixed; top: 12px; left: 14px; display: flex; gap: 8px; align-items: center; }
+  #hint { font-size: 12px; color: #c4c7c5; padding: 6px 12px; border-radius: 999px; transition: opacity 0.6s; }
+  #home { min-height: 32px; padding: 4px 12px; font-size: 12px; }
+  #error { position: fixed; top: 12px; left: 12px; right: 12px; padding: 10px 14px; border-radius: 14px; color: #f28b82; display: none; white-space: pre-wrap; }
+  body.check #bar, body.check #top, body.export #bar, body.export #top { display: none; }
+  @media (max-width: 560px) { #bar { flex-wrap: wrap; border-radius: 16px; } #mid { flex-basis: 100%; order: -1; } #hint { display: none; } #top { top: 64px; } }
+  /* Short or narrow: the caption is a strip at the bottom, never most of the view. */
+  @media (max-height: 700px), (max-width: 700px) {
+    #bar { left: 8px; right: 8px; bottom: 8px; gap: 8px; padding: 8px 10px; font-size: 14px; line-height: 1.4; }
+    #say { min-height: 0; max-height: 4.2em; overflow-y: auto; display: block; }
+    button.ctl { min-height: 40px; padding: 6px 12px; }
+  }
+  @media (prefers-reduced-transparency: reduce) { .glass { background: #1b1c1f; -webkit-backdrop-filter: none; backdrop-filter: none; } }
+</style></head><body>
+<div id="error" class="glass" role="alert"></div>
+<div id="top"><span id="hint" class="glass">Drag to turn · pinch or scroll to zoom</span><button id="home" class="ctl quiet glass" hidden>Recentre</button></div>
+<div id="bar" class="glass"><button id="prev" class="ctl quiet">Back</button><div id="mid"><div id="dots" role="tablist" aria-label="Steps"></div><div id="say" aria-live="polite"></div></div><button id="sound" class="ctl quiet" aria-pressed="false">Sound off</button><button id="next" class="ctl">Next</button></div>
+<script>/*THREE*/</script>
+<script>
+/*KIT*/
+(function () {
+  var MODE = '/*MODE*/';            // 'check' on the server, 'export' for video, 'play' in front of a student
+  var CHECK = MODE === 'check';
+  var EXPORT = MODE === 'export';
+  if (CHECK) document.body.className = 'check';
+  else if (EXPORT) document.body.className = 'export';
+  var failed = false, failure = '';
+  var tell = function (message) { try { if (!CHECK && window.parent !== window) window.parent.postMessage(message, '*'); } catch (e) { /* nobody listening */ } };
+  var fail = function (message) {
+    if (failed) return;
+    failed = true; failure = String(message);
+    var el = document.getElementById('error'); el.style.display = 'block'; el.textContent = 'This model could not be drawn.';
+    tell({ type: 'scene-error', message: failure });
+  };
+  window.onerror = function (message) { fail(String(message)); };
+  if (!window.THREE) { fail('the 3D library did not load'); return; }
+
+  var renderer;
+  try { renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: CHECK || EXPORT }); } catch (err) { fail('this device cannot draw 3D'); return; }
+  // A phone's screen is dense and its graphics chip small: one and a half is sharp enough and does not stutter.
+  renderer.setPixelRatio(CHECK || EXPORT ? 1 : Math.min(innerWidth < 700 ? 1.5 : 2, devicePixelRatio));
+  renderer.setClearColor(0xffffff);
+  document.body.insertBefore(renderer.domElement, document.body.firstChild);
+  var scene = new THREE.Scene();
+  var camera = new THREE.PerspectiveCamera(36, 1, 0.05, 2000);
+  scene.add(new THREE.HemisphereLight(0xffffff, 0xc9c6c4, 0.62));
+  var key = new THREE.DirectionalLight(0xffffff, 0.5); key.position.set(5, 9, 7); scene.add(key);
+
+  var kit = makeKit(THREE, scene, {
+    labelSprite: function (text, color) {
+      var canvas = document.createElement('canvas'), ctx = canvas.getContext('2d'), font = '600 46px "Google Sans", "Segoe UI", system-ui, -apple-system, sans-serif';
+      ctx.font = font; var w = Math.ceil(ctx.measureText(text).width) + 48, h = 78; canvas.width = w; canvas.height = h;
+      var r = 22; ctx.beginPath(); ctx.moveTo(r + 3, 3); ctx.arcTo(w - 3, 3, w - 3, h - 3, r); ctx.arcTo(w - 3, h - 3, 3, h - 3, r); ctx.arcTo(3, h - 3, 3, 3, r); ctx.arcTo(3, 3, w - 3, 3, r); ctx.closePath();
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.97)'; ctx.fill(); ctx.lineWidth = 3.5; ctx.strokeStyle = '#23252d'; ctx.stroke();
+      ctx.font = font; ctx.fillStyle = color; ctx.textBaseline = 'middle'; ctx.fillText(text, 24, h / 2 + 2);
+      var texture = new THREE.CanvasTexture(canvas); texture.anisotropy = 4;
+      return { sprite: new THREE.Sprite(new THREE.SpriteMaterial({ map: texture, depthTest: false, transparent: true })), aspect: w / h };
+    }
+  });
+
+  // The camera sits on a sphere around a target; dragging turns it.
+  var target = new THREE.Vector3(), goalTarget = new THREE.Vector3();
+  var HOME = { theta: 0.56, phi: 1.2 };
+  var orbit = { r: 20, theta: HOME.theta, phi: HOME.phi }, goal = { r: 20, theta: HOME.theta, phi: HOME.phi };
+  var extent = { center: new THREE.Vector3(), radius: 6, meshes: 0, box: new THREE.Box3() };
+  var vec = function (p) { return p && p.isVector3 ? p.clone() : new THREE.Vector3(+p[0] || 0, +p[1] || 0, +p[2] || 0); };
+  var api = kit.api;
+  api.THREE = THREE; api.scene = scene;
+
+  /**
+   * How far back the camera must stand, looking from (theta, phi) at the
+   * middle of a box, for the whole box to fit inside the given share of the
+   * picture. The model is framed to what was built, with room left at the
+   * sides for its labels - never by a guessed distance.
+   */
+  var probe = new THREE.PerspectiveCamera(36, 1, 0.05, 2000);
+  var spare = new THREE.Vector3();
+  var fitDistance = function (box, theta, phi, shareX, shareY, points) {
+    if (box.isEmpty()) return extent.radius * 2.6;
+    var middle = box.getCenter(new THREE.Vector3()), size = box.getSize(new THREE.Vector3()).length();
+    var dir = new THREE.Vector3(Math.sin(phi) * Math.sin(theta), Math.cos(phi), Math.sin(phi) * Math.cos(theta));
+    probe.fov = camera.fov; probe.aspect = camera.aspect || 1.5; probe.updateProjectionMatrix();
+    var fits = function (d) {
+      probe.position.copy(middle).addScaledVector(dir, d); probe.lookAt(middle); probe.updateMatrixWorld(true);
+      for (var i = 0, real = points && points.length; i < (real || 8); i++) {
+        var p = real ? spare.copy(points[i]) : spare.set(i & 1 ? box.max.x : box.min.x, i & 2 ? box.max.y : box.min.y, i & 4 ? box.max.z : box.min.z);
+        if ((p.x - probe.position.x) * dir.x + (p.y - probe.position.y) * dir.y + (p.z - probe.position.z) * dir.z > -1e-4) return false;
+        p.project(probe);
+        if (Math.abs(p.x) > shareX || Math.abs(p.y) > shareY) return false;
+      }
+      return true;
+    };
+    var lo = size * 0.3, hi = Math.max(size * 12, 1);
+    for (var n = 0; n < 22; n++) { var mid = (lo + hi) / 2; if (fits(mid)) hi = mid; else lo = mid; }
+    return hi;
+  };
+  // In a picture there is always room at the sides; on a phone held upright there is not.
+  var shares = function () { var wide = (camera.aspect || 1.5) >= 1.15; return { x: wide ? 0.62 : 0.86, y: wide ? 0.8 : 0.46 }; };
+  var NAMED = { front: [0, 0.22, 1], back: [0, 0.22, -1], left: [-1, 0.22, 0.02], right: [1, 0.22, 0.02], top: [0, 1, 0.03], bottom: [0, -1, 0.03], iso: [0.53, 0.36, 0.85] };
+  var angles = function (from) {
+    var d = typeof from === 'string' ? vec(NAMED[from] || NAMED.iso) : vec(from);
+    if (!isFinite(d.x + d.y + d.z) || d.length() < 1e-6) d = vec(NAMED.iso);
+    d.normalize();
+    return { phi: Math.max(0.12, Math.min(Math.PI - 0.12, Math.acos(Math.max(-1, Math.min(1, d.y))))), theta: Math.atan2(d.x, d.z) };
+  };
+  /** Turn the short way round, not the long way. */
+  var settle = function (theta) { while (theta - orbit.theta > Math.PI) theta -= 2 * Math.PI; while (theta - orbit.theta < -Math.PI) theta += 2 * Math.PI; return theta; };
+  /** The whole model, from a named side or a direction. */
+  api.view = function (from) {
+    var a = from === undefined ? HOME : angles(from), s = shares(), points = kit.samples(), box = points.length ? new THREE.Box3().setFromPoints(points) : extent.box;
+    goalTarget.copy(box.getCenter(new THREE.Vector3())); goal.phi = a.phi; goal.theta = settle(a.theta);
+    goal.r = fitDistance(box, a.theta, a.phi, s.x, s.y, points);
+    asked = [from];
+  };
+  // Seen whole means whole as the step leaves it: what it shows is in the picture, what it hides makes no empty room.
+  var asked = null, reframe = function () { if (asked) api.view(asked[0]); };
+  /** Bring one part, or a few, close: the camera frames them, from the side asked for (or the one it is on). */
+  api.zoomTo = function (parts, from) {
+    var box = new THREE.Box3(), points = [];
+    (Array.isArray(parts) ? parts : [parts]).forEach(function (part) { if (part && part.isObject3D) { box.union(kit.boxOf(part)); points = points.concat(kit.samples(part)); } });
+    if (box.isEmpty()) return api.view(from);
+    asked = null;
+    var a = from === undefined ? { theta: goal.theta, phi: goal.phi } : angles(from);
+    // Never so close that the part is a wall of colour, never so far that it is the whole model again.
+    var whole = fitDistance(extent.box, a.theta, a.phi, shares().x, shares().y);
+    goalTarget.copy(box.getCenter(new THREE.Vector3())); goal.phi = a.phi; goal.theta = settle(a.theta);
+    goal.r = Math.max(whole * 0.28, Math.min(whole, fitDistance(box, a.theta, a.phi, 0.44, 0.52, points)));
+  };
+  /**
+   * Move the camera to a position. Kept within sight of the scene: a
+   * generated camera set too far away made a whole lesson a speck, and one
+   * inside a part shows nothing at all.
+   */
+  api.lookFrom = function (position, towards) {
+    if (!position || position.length < 3 || !isFinite(position[0] + position[1] + position[2])) throw new Error('lookFrom needs [x, y, z] numbers');
+    var t = towards && towards.isObject3D ? kit.boxOf(towards).getCenter(new THREE.Vector3()) : vec(towards || [extent.center.x, extent.center.y, extent.center.z]), d = vec(position).sub(t);
+    if (d.length() < 0.001) d.set(0, 0.4, 1);
+    var a = angles(d);
+    asked = null; goalTarget.copy(t); goal.r = Math.max(extent.radius * 0.7, Math.min(extent.radius * 3.6, d.length())); goal.phi = a.phi; goal.theta = settle(a.theta);
+  };
+
+  var el = renderer.domElement, pointers = {}, pinch = 0, touched = false;
+  var moved = function () { if (touched) return; touched = true; document.getElementById('hint').style.opacity = '0'; document.getElementById('home').hidden = false; };
+  el.addEventListener('pointerdown', function (e) { pointers[e.pointerId] = { x: e.clientX, y: e.clientY }; try { el.setPointerCapture(e.pointerId); } catch (err) { /* fine */ } });
+  el.addEventListener('pointermove', function (e) {
+    var was = pointers[e.pointerId]; if (!was) return;
+    var ids = Object.keys(pointers);
+    if (ids.length === 1) {
+      goal.theta -= (e.clientX - was.x) * 0.008; goal.phi = Math.max(0.12, Math.min(Math.PI - 0.12, goal.phi - (e.clientY - was.y) * 0.008)); moved();
+    }
+    pointers[e.pointerId] = { x: e.clientX, y: e.clientY };
+    if (ids.length === 2) {
+      var a = pointers[ids[0]], b = pointers[ids[1]], apart = Math.hypot(a.x - b.x, a.y - b.y);
+      if (pinch > 0 && apart > 0) { goal.r = Math.max(extent.radius * 0.4, Math.min(extent.radius * 6, goal.r * pinch / apart)); moved(); }
+      pinch = apart;
+    }
+  });
+  var lift = function (e) { delete pointers[e.pointerId]; pinch = 0; };
+  el.addEventListener('pointerup', lift); el.addEventListener('pointercancel', lift);
+  el.addEventListener('wheel', function (e) { e.preventDefault(); goal.r = Math.max(extent.radius * 0.4, Math.min(extent.radius * 6, goal.r * (e.deltaY > 0 ? 1.1 : 0.9))); moved(); }, { passive: false });
+
+  try { (function build(api) {
+/*SCENE*/
+  })(api); } catch (err) { fail('building: ' + err.message); }
+
+  // Framed to what was actually built, and remembered: every step starts from here.
+  extent = kit.bounds();
+  kit.fit(extent.radius, extent.center);
+  kit.snapshot();
+  camera.far = Math.max(2000, extent.radius * 40); camera.near = Math.max(0.02, extent.radius / 400);
+
+  var list = kit.steps(), at = -1, sound = false, now = 0, stepStart = 0;
+  /** A step begins from the model as it was built and the whole of it in view; it says only what it changes. */
+  var enter = function (index) {
+    at = Math.max(0, Math.min(list.length - 1, index));
+    kit.restore();
+    api.view();
+    stepStart = now;
+    try { if (list[at].enter) list[at].enter(); } catch (err) { fail('step ' + (at + 1) + ': ' + err.message); }
+    reframe();
+    try {
+      var lens = probe.clone(); lens.fov = camera.fov; lens.aspect = camera.aspect || 1.5; lens.updateProjectionMatrix();
+      var stand = function () { lens.position.set(goalTarget.x + goal.r * Math.sin(goal.phi) * Math.sin(goal.theta), goalTarget.y + goal.r * Math.cos(goal.phi), goalTarget.z + goal.r * Math.sin(goal.phi) * Math.cos(goal.theta)); lens.lookAt(goalTarget); lens.updateMatrixWorld(true); };
+      var points = []; kit.about().forEach(function (o) { points = points.concat(kit.samples(o)); });
+      stand();
+      for (var n = 0; n < 16 && points.some(function (q) { q = q.clone().project(lens); return Math.abs(q.x) > 0.9 || Math.abs(q.y) > 0.92; }); n++) { goal.r *= 1.07; stand(); }
+      kit.reveal(lens);
+    } catch (err) { /* the step is shown as it was written */ }
+  };
+  var dots = document.getElementById('dots');
+  var show = function (index) {
+    if (!list.length) return;
+    enter(index);
+    document.getElementById('say').textContent = list[at].say || '';
+    for (var i = 0; i < dots.children.length - 1; i++) dots.children[i].className = i === at ? 'on' : i < at ? 'done' : '';
+    document.getElementById('count').textContent = (at + 1) + ' of ' + list.length;
+    document.getElementById('prev').disabled = at === 0; document.getElementById('next').disabled = at === list.length - 1;
+    tell({ type: 'scene-step', index: at, say: list[at].say || '', sound: sound });
+  };
+  list.forEach(function (step, i) {
+    var dot = document.createElement('button'); dot.setAttribute('role', 'tab'); dot.setAttribute('aria-label', 'Step ' + (i + 1)); dot.onclick = function () { show(i); };
+    dots.appendChild(dot);
+  });
+  var count = document.createElement('span'); count.id = 'count'; dots.appendChild(count);
+  document.getElementById('prev').onclick = function () { show(at - 1); };
+  document.getElementById('next').onclick = function () { show(at + 1); };
+  document.getElementById('home').onclick = function () { api.view(); if (at >= 0) show(at); };
+  // The voice belongs to the page around this frame: this only asks for it.
+  document.getElementById('sound').onclick = function () {
+    sound = !sound; this.textContent = sound ? 'Sound on' : 'Sound off'; this.setAttribute('aria-pressed', String(sound));
+    tell({ type: 'scene-step', index: at, say: at >= 0 ? list[at].say || '' : '', sound: sound });
+  };
+  addEventListener('keydown', function (e) { if (e.key === 'ArrowRight') show(at + 1); if (e.key === 'ArrowLeft') show(at - 1); });
+  addEventListener('message', function (e) { if (e.data && e.data.type === 'scene-go' && typeof e.data.index === 'number') show(e.data.index); });
+
+  var clock = new THREE.Clock(), snap = false, covered = 0;
+  var place = function () {
+    camera.position.set(target.x + orbit.r * Math.sin(orbit.phi) * Math.sin(orbit.theta), target.y + orbit.r * Math.cos(orbit.phi), target.z + orbit.r * Math.sin(orbit.phi) * Math.cos(orbit.theta));
+    camera.lookAt(target);
+  };
+  var size = function () {
+    var w = innerWidth, h = innerHeight;
+    if (el.width !== Math.floor(w * renderer.getPixelRatio()) || el.height !== Math.floor(h * renderer.getPixelRatio())) {
+      renderer.setSize(w, h); camera.aspect = w / h;
+      // The caption bar covers the bottom of the view, so the picture is centred in what is left above it.
+      covered = CHECK || EXPORT ? 0 : document.getElementById('bar').offsetHeight + 28;
+      if (covered) camera.setViewOffset(w, h, 0, Math.round(covered / 2), w, h); else camera.clearViewOffset();
+      camera.updateProjectionMatrix();
+      return true;
+    }
+    return false;
+  };
+  var tick = function (dt) {
+    now += dt;
+    try { kit.tick(now, now - stepStart, dt); } catch (err) { fail('animation: ' + err.message); }
+  };
+  var draw = function (dt) {
+    size();
+    var ease = snap ? 1 : 1 - Math.pow(0.003, dt);
+    orbit.r += (goal.r - orbit.r) * ease; orbit.theta += (goal.theta - orbit.theta) * ease; orbit.phi += (goal.phi - orbit.phi) * ease; target.lerp(goalTarget, ease);
+    place();
+    try { kit.layout(camera, innerWidth, innerHeight, covered, CHECK || EXPORT || innerWidth > 560 ? 0 : 104); } catch (err) { /* a label out of place is not a reason to lose the picture */ }
+    renderer.render(scene, camera);
+  };
+
+  if (CHECK) {
+    /**
+     * What the server asks of a scene before a student sees it: run every
+     * step forwards and then backwards with the animation going, say what
+     * broke, and hold still at a step to be photographed.
+     */
+    window.__scene = {
+      report: function () {
+        var says = list.map(function (s) { return s && typeof s.say === 'string' ? s.say : ''; });
+        var out = { meshes: extent.meshes, steps: list.length, radius: extent.radius, says: says, problem: '', get notes() { return kit.notes ? kit.notes() : []; } };
+        if (failed) { out.problem = 'it threw while ' + failure; return out; }
+        if (list.length < 3 || list.length > 6) { out.problem = 'it defines ' + list.length + ' steps; an explanation needs 3 to 5'; return out; }
+        var order = [];
+        for (var i = 0; i < list.length; i++) order.push(i);
+        for (var j = list.length - 1; j >= 0; j--) order.push(j);
+        for (var k = 0; k < order.length && !failed; k++) {
+          var say = says[order[k]].trim();
+          if (!say) { out.problem = 'step ' + (order[k] + 1) + ' has nothing to say'; return out; }
+          if (say.length > 330) { out.problem = 'step ' + (order[k] + 1) + ' says too much (' + say.length + ' characters); one or two sentences, under 260 characters'; return out; }
+          enter(order[k]);
+          for (var f = 0; f < 20 && !failed; f++) tick(0.05);
+          snap = true; draw(0.05); snap = false;
+          var labelled = kit.layout(camera, innerWidth, innerHeight, 0).shown;
+          if (labelled > 7 && !out.problem) out.problem = 'step ' + (order[k] + 1) + ' shows ' + labelled + ' callouts at once, too many to read; create the callouts a step does not need with { hidden: true } and show at most 6 in any step';
+        }
+        if (failed) { out.problem = 'it threw in ' + failure; return out; }
+        if (out.problem) return out;
+        if (!isFinite(extent.radius) || extent.radius > 400) out.problem = 'part of the model is placed absurdly far away (a position or size is NaN or enormous)';
+        else if (extent.meshes > 600) out.problem = 'it has ' + extent.meshes + ' parts, far too many to draw smoothly or to read. Keep the model to its real parts; show a crowd of molecules or cells with a flow or a dozen examples, not hundreds of spheres.';
+        else if (extent.meshes < 3) out.problem = 'it has only ' + extent.meshes + ' solid part(s); build the real parts of the thing.';
+        return out;
+      },
+      sheet: function () {
+        var cols = list.length > 4 ? 3 : 2, wide = cols === 3 ? 640 : 800, high = Math.round(wide * innerHeight / innerWidth), rows = Math.ceil(list.length / cols), page = document.createElement('canvas'), ctx = page.getContext('2d');
+        page.width = cols * wide + (cols - 1) * 8; page.height = rows * high + (rows - 1) * 8; ctx.fillStyle = '#23252d'; ctx.fillRect(0, 0, page.width, page.height);
+        for (var i = 0; i < list.length; i++) {
+          window.__scene.pose(i);
+          var x = (i % cols) * (wide + 8), y = Math.floor(i / cols) * (high + 8);
+          ctx.drawImage(el, x, y, wide, high); ctx.fillStyle = '#23252d'; ctx.fillRect(x, y, 34, 30); ctx.fillStyle = '#fff'; ctx.font = '600 20px system-ui'; ctx.fillText(String(i + 1), x + 11, y + 22);
+        }
+        page.style.cssText = 'position:absolute;left:0;top:0;z-index:99'; document.body.style.overflow = 'visible'; document.body.appendChild(page);
+        return [page.width, page.height];
+      },
+      pose: function (index) {
+        enter(index);
+        for (var f = 0; f < 30 && !failed; f++) tick(0.05);
+        snap = true; draw(0.05); draw(0.05);
+        return !failed;
+      }
+    };
+    size(); api.view(); snap = true; draw(0.05);
+    window.__sceneReady = true;
+    return;
+  }
+
+  var START = /*START*/0;
+  size();
+  if (!failed) { if (!list.length) fail('the scene has no steps'); else { show(START); snap = true; draw(0.016); snap = false; } }
+  if (!failed) tell({ type: 'scene-ready', steps: list.length, says: list.map(function (s) { return s && typeof s.say === 'string' ? s.say : ''; }) });
+  if (EXPORT) {
+    addEventListener('message', function (e) {
+      if (!e.data || e.data.type !== 'scene-export-frame') return;
+      var requestId = e.data.requestId;
+      if (failed) { tell({ type: 'scene-export-bitmap', requestId: requestId, error: failure }); return; }
+      var nextIndex = typeof e.data.index === 'number' ? Math.max(0, Math.min(list.length - 1, Math.floor(e.data.index))) : at;
+      var stepChanged = nextIndex !== at;
+      if (stepChanged) show(nextIndex);
+      if (e.data.snap === true) snap = true;
+      var dt = Math.min(0.1, Math.max(0.001, Number(e.data.dt) || (1 / 30)));
+      tick(dt);
+      draw(dt);
+      snap = false;
+      var say = list[at] && typeof list[at].say === 'string' ? list[at].say : '';
+      if (typeof createImageBitmap === 'function') {
+        createImageBitmap(el).then(function (bitmap) {
+          try {
+            window.parent.postMessage({ type: 'scene-export-bitmap', requestId: requestId, bitmap: bitmap, say: say }, '*', [bitmap]);
+          } catch (err) {
+            try { bitmap.close(); } catch (_) {}
+            tell({ type: 'scene-export-bitmap', requestId: requestId, dataUrl: el.toDataURL('image/png'), say: say });
+          }
+        }, function () {
+          tell({ type: 'scene-export-bitmap', requestId: requestId, dataUrl: el.toDataURL('image/png'), say: say });
+        });
+      } else {
+        tell({ type: 'scene-export-bitmap', requestId: requestId, dataUrl: el.toDataURL('image/png'), say: say });
+      }
+    });
+    return;
+  }
+  var loop = function () {
+    var dt = Math.min(0.1, clock.getDelta());
+    tick(dt); draw(dt); requestAnimationFrame(loop);
+  };
+  loop();
+})();
+</script></body></html>
