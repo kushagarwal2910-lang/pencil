@@ -132,3 +132,10 @@
 @media (max-width: 640px) {
   .sp-export-pop { left: 50%; right: auto; transform: translateX(-50%); }
 }
+/* Keep all bar buttons on ONE crisp row inside narrow mobile screens and ChatGPT's ~395px side preview pane. */
+@media (max-width: 480px) {
+  .sp-bar { gap: 3px; padding: 6px 8px; bottom: 10px; }
+  .sp-btn { width: 36px; height: 36px; border-radius: 10px; font-size: 13px; }
+  .sp-btn svg { width: 19px; height: 19px; }
+  .sp-say { min-height: 2.8em; font-size: 14px; }
+}

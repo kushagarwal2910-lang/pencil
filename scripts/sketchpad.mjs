@@ -177,12 +177,14 @@ if (what === 'make') {
   const { modelPage } = await import('../kits/3d/page3d.ts');
   const { lessonPage } = await import('../src/page.ts');
   const { check2dTimingSync, check3dTimingSync } = await import('./timing-qa.mjs');
+  const { unwrapModel3d } = await import('./static-qa.mjs');
 
   const out = resolve(opt.out ?? 'lesson.html');
   const sheets = out.replace(/\.html?$/i, '') + '-check';
   const ttsMode = (opt.tts ?? (process.env.SKETCHPAD_VOICE ? 'env' : 'auto')).toLowerCase();
   const browser = await openInspector();
   const lessons = [];
+  const sharedDrawn = [];
   mkdirSync(sheets, { recursive: true });
   let broken = 0, n = 0;
   const say = (name, run, wrong) => {
@@ -200,9 +202,8 @@ if (what === 'make') {
       if (extname(f).toLowerCase() !== '.js' && (/\.xml$/i.test(f) || /<(svg|scene|say)\b/i.test(written))) {
         lesson.title = opt.title ?? /<lesson[^>]*title="([^"]*)"/.exec(written)?.[1] ?? '';
         const bodies = [...written.matchAll(/<scene>([\s\S]*?)<\/scene>/g)].map((m) => m[1]);
-        const drawn = [];
         if (!bodies.length) { say(basename(f), null, 'It holds no <scene> ... </scene>. See references/draw-2d.md for the form.'); continue; }
-        const scenes = bodies.map((b) => { const s = sceneOf(b, drawn); drawn.push(s.source); return s; });
+        const scenes = bodies.map((b) => { const s = sceneOf(b, sharedDrawn); sharedDrawn.push(s.source); return s; });
         const results = await Promise.all(scenes.map((s) => (s.svg && s.say.length
           ? browser.inspect(checkDocument(s)).catch((e) => ({ shots: [], says: [], problem: e.message }))
           : { shots: [], says: [], problem: s.say.length ? 'it has no <svg>' : 'it has no <say>' })));
@@ -219,7 +220,7 @@ if (what === 'make') {
           parts.push({ kind: 'drawing', svg: r.says[1], say: scenes[i].say, doubts: [], picture: '' });
         }
       } else {
-        const code = cleanScene(written);
+        const code = cleanScene(unwrapModel3d(written).code);
         let r;
         try { r = await browser.inspect(modelPage(code, 'check')); } catch (e) { r = { shots: [], says: [], problem: e.message }; }
         say(basename(f), r, r.problem || (r.shots.length ? '' : 'nothing was built'));

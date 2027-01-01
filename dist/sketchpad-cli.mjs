@@ -889,13 +889,13 @@ var init_timing_qa = __esm({
     norm = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9\s]/g, " ").replace(/\s+/g, " ").trim();
     hasWord = (text, word) => new RegExp(`\\b${word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(text);
     if (process.argv[1] && import.meta.url === pathToFileURL2(process.argv[1]).href) {
-      const { readFileSync: readFileSync11 } = await import("node:fs");
+      const { readFileSync: readFileSync12 } = await import("node:fs");
       const file = process.argv[2];
       if (!file) {
         console.error("Usage: node scripts/timing-qa.mjs <lesson.xml|model.js>");
         process.exit(1);
       }
-      const text = readFileSync11(file, "utf8");
+      const text = readFileSync12(file, "utf8");
       if (file.endsWith(".js")) {
         const res = check3dTimingSync({ code: text });
         console.log(JSON.stringify(res, null, 2));
@@ -913,6 +913,384 @@ var init_timing_qa = __esm({
         });
         if (failed) process.exit(1);
       }
+    }
+  }
+});
+
+// scripts/static-qa.mjs
+var static_qa_exports = {};
+__export(static_qa_exports, {
+  extractDefinedParts: () => extractDefinedParts,
+  unwrapModel3d: () => unwrapModel3d,
+  verify2dXml: () => verify2dXml,
+  verify3dJs: () => verify3dJs,
+  verifyLessonSource: () => verifyLessonSource
+});
+import { readFileSync as readFileSync3 } from "node:fs";
+import { pathToFileURL as pathToFileURL3 } from "node:url";
+function unwrapModel3d(raw) {
+  let code = String(raw || "").trim().replace(/^```\w*\s*\n?/, "").replace(/\n?```\s*$/, "");
+  const m = /^((?:\s*(?:\/\/[^\n]*\n?|\/\*[\s\S]*?\*\/\s*))*)\s*(?:export\s+(?:default\s+)?)?(?:function\s+build\s*\(\s*api\s*\)\s*\{|(?:const|let|var)\s+build\s*=\s*\(\s*api\s*\)\s*=>\s*\{)/.exec(code);
+  if (!m) return { code, wasWrapped: false };
+  const openIdx = m[0].length - 1;
+  let depth = 0, inStr = null, inLine = false, inBlock = false, endIdx = -1;
+  for (let i = openIdx; i < code.length; i++) {
+    const ch = code[i], nxt = code[i + 1] || "";
+    if (inLine) {
+      if (ch === "\n") inLine = false;
+    } else if (inBlock) {
+      if (ch === "*" && nxt === "/") {
+        inBlock = false;
+        i++;
+      }
+    } else if (inStr) {
+      if (ch === "\\") i++;
+      else if (ch === inStr) inStr = null;
+    } else {
+      if (ch === "/" && nxt === "/") {
+        inLine = true;
+        i++;
+      } else if (ch === "/" && nxt === "*") {
+        inBlock = true;
+        i++;
+      } else if (ch === '"' || ch === "'" || ch === "`") inStr = ch;
+      else if (ch === "{") depth++;
+      else if (ch === "}") {
+        depth--;
+        if (depth === 0) {
+          endIdx = i;
+          break;
+        }
+      }
+    }
+  }
+  if (endIdx < 0) return { code, wasWrapped: false };
+  const prefix = m[1] || "";
+  const body = code.slice(openIdx + 1, endIdx);
+  let suffix = code.slice(endIdx + 1).trimStart();
+  if (suffix.startsWith(";")) suffix = suffix.slice(1);
+  return { code: `${prefix}
+${body}${suffix.trim() ? `
+${suffix}` : ""}`.trim(), wasWrapped: true };
+}
+function checkJsBalance(code) {
+  const stack = [];
+  const pairs = { ")": "(", "]": "[", "}": "{" };
+  let inStr = null, inLine = false, inBlock = false;
+  for (let i = 0; i < code.length; i++) {
+    const ch = code[i], nxt = code[i + 1] || "";
+    if (inLine) {
+      if (ch === "\n") inLine = false;
+    } else if (inBlock) {
+      if (ch === "*" && nxt === "/") {
+        inBlock = false;
+        i++;
+      }
+    } else if (inStr) {
+      if (ch === "\\") i++;
+      else if (ch === inStr) inStr = null;
+    } else {
+      if (ch === "/" && nxt === "/") {
+        inLine = true;
+        i++;
+      } else if (ch === "/" && nxt === "*") {
+        inBlock = true;
+        i++;
+      } else if (ch === '"' || ch === "'" || ch === "`") inStr = ch;
+      else if (ch === "(" || ch === "[" || ch === "{") stack.push(ch);
+      else if (ch === ")" || ch === "]" || ch === "}") {
+        if (!stack.length || stack[stack.length - 1] !== pairs[ch]) return `Unexpected closing '${ch}'.`;
+        stack.pop();
+      }
+    }
+  }
+  if (inStr) return `Unterminated string literal (${inStr}).`;
+  if (stack.length) return `Unclosed '${stack[stack.length - 1]}' (file may be truncated).`;
+  return null;
+}
+function parseAttrs(tag) {
+  const out = {};
+  for (const m of tag.matchAll(/\b([a-zA-Z_:][\w:.-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)) {
+    out[m[1]] = m[2] ?? m[3] ?? "";
+  }
+  return out;
+}
+function extractDefinedParts(xml) {
+  const parts = /* @__PURE__ */ new Set();
+  for (const m of String(xml || "").matchAll(/<(?:part|symbol)\b[^>]*\bid\s*=\s*["']([^"']+)["']/gi)) parts.add(m[1]);
+  return parts;
+}
+function verify2dXml(xml, extraParts = null) {
+  const errors = [];
+  const warnings = [];
+  const text = String(xml || "");
+  for (const tag of ["scene", "svg", "beat", "part"]) {
+    const opens = [...text.matchAll(new RegExp(`<${tag}\\b[^>]*?(?<!/)>`, "gi"))].length;
+    const closes = [...text.matchAll(new RegExp(`</${tag}\\s*>`, "gi"))].length;
+    if (opens !== closes) {
+      errors.push({ scene: 0, code: "TRUNCATED_XML", message: `Mismatched <${tag}> tags (${opens} open vs ${closes} close) \u2014 XML may be truncated.` });
+    }
+  }
+  const scenes = [...text.matchAll(/<scene\b[^>]*>([\s\S]*?)<\/scene>/gi)].map((m) => m[1]);
+  if (!scenes.length) {
+    errors.push({ scene: 0, code: "NO_SCENE", message: "No complete <scene>...</scene> found." });
+    return { pass: false, errors, warnings, scenes: 0 };
+  }
+  const definedParts = /* @__PURE__ */ new Set([...extraParts || [], ...extractDefinedParts(text)]);
+  scenes.forEach((body, si) => {
+    const say = [...body.matchAll(/<say\b[^>]*>([\s\S]*?)<\/say>/gi)].map((m) => m[1].replace(/\s+/g, " ").trim()).filter(Boolean);
+    const svgMatch = /<svg\b[^>]*>([\s\S]*?)<\/svg>/i.exec(body);
+    if (!say.length) errors.push({ scene: si + 1, code: "NO_SAY", message: "Scene has no <say> sentences." });
+    if (!svgMatch) {
+      errors.push({ scene: si + 1, code: "NO_SVG", message: "Scene has no <svg>...</svg>." });
+      return;
+    }
+    const svgText = svgMatch[0];
+    const svgTag = /<svg\b[^>]*>/i.exec(svgText)?.[0] || "";
+    if (!/viewBox\s*=\s*["']\s*0\s+0\s+1600\s+900\s*["']/i.test(svgTag)) {
+      warnings.push({ scene: si + 1, code: "VIEWBOX", message: 'Expected viewBox="0 0 1600 900".' });
+    }
+    const ids = /* @__PURE__ */ new Set();
+    for (const m of svgText.matchAll(/<([a-z]+)\b[^>]*>/gi)) {
+      const tag = m[1].toLowerCase();
+      const attrs = parseAttrs(m[0]);
+      if (attrs.id) {
+        ids.add(attrs.id);
+        if (tag === "person") {
+          for (const suf of ["head", "hand1", "hand2", "body", "foot1", "foot2"]) ids.add(`${attrs.id}-${suf}`);
+        }
+        if (tag === "cells") {
+          for (let k = 1; k <= 32; k++) ids.add(`${attrs.id}-${k}`);
+        }
+      }
+      if (tag !== "svg" && tag !== "defs" && tag !== "filter" && tag !== "marker") {
+        for (const fa of FORBIDDEN_2D_ATTRS) {
+          if (Object.prototype.hasOwnProperty.call(attrs, fa)) {
+            warnings.push({ scene: si + 1, code: "FORBIDDEN_ATTR", message: `<${tag}> uses "${fa}="; use class="..." instead.` });
+          }
+        }
+      }
+    }
+    for (const m of svgText.matchAll(/<([a-z]+)\b[^>]*>/gi)) {
+      const tag = m[1].toLowerCase();
+      const attrs = parseAttrs(m[0]);
+      if (tag === "put" && attrs.part && !definedParts.has(attrs.part)) {
+        errors.push({ scene: si + 1, code: "MISSING_PART", message: `<put part="${attrs.part}"> references undefined part.` });
+      }
+      for (const ra of REF_ATTRS) {
+        const val = attrs[ra];
+        if (!val) continue;
+        if (ra === "from" || ra === "to" || ra === "along") {
+          if (/^-?\d/.test(val.trim())) continue;
+        }
+        const bareId = val.split(/[.+@:]/)[0].trim();
+        if (bareId && /^[a-zA-Z_][\w-]*$/.test(bareId) && !ids.has(bareId)) {
+          errors.push({ scene: si + 1, code: "MISSING_REF", message: `<${tag} ${ra}="${val}"> references unknown id "${bareId}".` });
+        }
+      }
+      for (const [, val] of Object.entries(attrs)) {
+        for (const am of val.matchAll(ANCHOR_RE)) {
+          if (!ids.has(am[1])) {
+            errors.push({ scene: si + 1, code: "BROKEN_ANCHOR", message: `Anchor "${am[0]}" references unknown id "${am[1]}".` });
+          }
+        }
+      }
+    }
+    const hasEq = /<eq\b/i.test(svgText);
+    const labelPoints = [];
+    const numRe = /^-?\d+(?:\.\d+)?$/;
+    for (const m of svgText.matchAll(/<([a-z]+)\b[^>]*>/gi)) {
+      const tag = m[1].toLowerCase();
+      const attrs = parseAttrs(m[0]);
+      const pairs = [];
+      if (tag !== "dot") {
+        for (const k of ["at", "foot"]) {
+          const pm = /^(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)$/.exec((attrs[k] || "").trim());
+          if (pm) pairs.push([Number(pm[1]), Number(pm[2])]);
+        }
+      }
+      if (tag !== "plot" && numRe.test((attrs.x || "").trim()) && numRe.test((attrs.y || "").trim())) {
+        pairs.push([Number(attrs.x.trim()), Number(attrs.y.trim())]);
+      }
+      if (numRe.test((attrs.cx || "").trim()) && numRe.test((attrs.cy || "").trim())) {
+        pairs.push([Number(attrs.cx.trim()), Number(attrs.cy.trim())]);
+      }
+      for (const [x, y] of pairs) {
+        if (x < -120 || x > 1720 || y < -120 || y > 1020) {
+          warnings.push({ scene: si + 1, code: "OFF_CANVAS", message: `<${tag}> coordinate (${x}, ${y}) is far outside 1600\xD7900 canvas.` });
+        }
+        if (hasEq && y > 690 && !["eq", "rect", "shape"].includes(tag)) {
+          warnings.push({ scene: si + 1, code: "EQ_OVERLAP", message: `<${tag}> at y=${y} may collide with bottom <eq> footer (keep above y=610).` });
+        }
+        if (attrs.label) labelPoints.push({ label: attrs.label, x, y });
+      }
+      if (attrs.label && attrs.label.trim().split(/\s+/).length > 4) {
+        warnings.push({ scene: si + 1, code: "LONG_LABEL", message: `Label "${attrs.label}" has >4 words; keep labels to 1\u20133 words.` });
+      }
+    }
+    for (let i = 0; i < labelPoints.length; i++) {
+      for (let j = i + 1; j < labelPoints.length; j++) {
+        const a = labelPoints[i], b = labelPoints[j];
+        if (Math.hypot(a.x - b.x, a.y - b.y) < 42) {
+          warnings.push({ scene: si + 1, code: "LABEL_CROWD", message: `Labels "${a.label}" and "${b.label}" are anchored very close (<42px).` });
+        }
+      }
+    }
+    const beatXml = /* @__PURE__ */ new Map();
+    for (const bm of body.matchAll(/<beat\b[^>]*\bn\s*=\s*["'](\d+)["'][^>]*>([\s\S]*?)<\/beat>/gi)) {
+      const idx = Number(bm[1]);
+      beatXml.set(idx, `${beatXml.get(idx) || ""}
+${bm[2]}`);
+    }
+    const seenGeom = /* @__PURE__ */ new Map();
+    for (const b of [...beatXml.keys()].sort((a, c) => a - c)) {
+      for (const tm of (beatXml.get(b) || "").matchAll(/<(rect|circle|ellipse|shape)\b[^>]*>/gi)) {
+        const tag = tm[1].toLowerCase();
+        const attrs = parseAttrs(tm[0]);
+        if (tag === "rect" && b > 0) {
+          const rw = Number(attrs.width || 0), rh = Number(attrs.height || 0);
+          if (rw * rh > 65e4 && !(rw >= 1550 && rh >= 850) && /\bf-white\b/.test(attrs.class || "")) {
+            warnings.push({ scene: si + 1, code: "LARGE_COVER_BOX", message: `Beat ${b + 1} draws a large opaque white <rect> (${rw}\xD7${rh}) covering earlier art; use a new <scene> or gone="..." instead.` });
+          }
+        }
+        let sig = null;
+        if (tag === "rect" && attrs.x && attrs.y && attrs.width && attrs.height) sig = `rect:${attrs.x}:${attrs.y}:${attrs.width}:${attrs.height}`;
+        else if (tag === "circle" && attrs.cx && attrs.cy && attrs.r) sig = `circle:${attrs.cx}:${attrs.cy}:${attrs.r}`;
+        else if (tag === "shape" && attrs.pts) sig = `shape:${attrs.pts.replace(/\s+/g, " ").trim()}`;
+        if (sig) {
+          const prev = seenGeom.get(sig);
+          if (prev && prev.b < b && !prev.hasGone) {
+            warnings.push({ scene: si + 1, code: "DUPLICATE_STACKED_SHAPE", message: `Beat ${b + 1} redraws an identical <${tag}> over beat ${prev.b + 1} without gone="${b}" on the earlier element.` });
+          }
+          seenGeom.set(sig, { b, hasGone: Boolean(attrs.gone) });
+        }
+      }
+    }
+    const timing = check2dTimingSync({ say, source: body });
+    for (const e of timing.errors) errors.push({ scene: si + 1, ...e });
+    for (const w of timing.warnings) warnings.push({ scene: si + 1, ...w });
+  });
+  return { pass: errors.length === 0, errors, warnings, scenes: scenes.length };
+}
+function verify3dJs(code) {
+  const errors = [];
+  const warnings = [];
+  const { code: unwrapped, wasWrapped } = unwrapModel3d(code);
+  if (wasWrapped) {
+    warnings.push({ code: "BUILD_WRAPPER", message: "model.js was wrapped in function build(api) { ... }; write only body statements (auto-unwrapped cleanly)." });
+  }
+  const balErr = checkJsBalance(unwrapped);
+  if (balErr) errors.push({ code: "SYNTAX_UNBALANCED", message: `JavaScript syntax error: ${balErr}` });
+  const bare = unwrapped.replace(JS_PROSE_RE, (s) => s.startsWith("/") ? " ".repeat(s.length) : '""');
+  if (!/api\.steps\s*\(/.test(bare)) {
+    errors.push({ code: "NO_STEPS", message: "model.js must call api.steps([...])." });
+  }
+  const hit = REFUSAL_3D.exec(bare);
+  if (hit) {
+    errors.push({ code: "FORBIDDEN_API", message: `Forbidden API used in 3D scene: ${hit[1]}.` });
+  }
+  const unknownApis = /* @__PURE__ */ new Set();
+  for (const m of bare.matchAll(/\bapi\.([A-Za-z_$][\w$]*)/g)) {
+    if (!VALID_3D_API.has(m[1])) unknownApis.add(m[1]);
+  }
+  for (const bad of [...unknownApis].sort()) {
+    errors.push({ code: "UNKNOWN_3D_API", message: `Unknown 3D kit method api.${bad} (not in kit3d.js).` });
+  }
+  const timing = check3dTimingSync({ code: unwrapped });
+  errors.push(...timing.errors);
+  warnings.push(...timing.warnings);
+  return { pass: errors.length === 0, errors, warnings };
+}
+function verifyLessonSource(text, filename = "", extraParts = null) {
+  const is3d = /\.js$/i.test(filename) || !/<(scene|svg|say)\b/i.test(text) && /api\.steps\s*\(/.test(text);
+  return { kind: is3d ? "3d" : "2d", ...is3d ? verify3dJs(text) : verify2dXml(text, extraParts) };
+}
+var ANCHOR_RE, REF_ATTRS, FORBIDDEN_2D_ATTRS, JS_PROSE_RE, REFUSAL_3D, VALID_3D_API;
+var init_static_qa = __esm({
+  async "scripts/static-qa.mjs"() {
+    await init_timing_qa();
+    ANCHOR_RE = /\b([a-zA-Z_][\w-]*)\.(top|bottom|left|right|center|tl|tr|bl|br|start|end|mid)\b/g;
+    REF_ATTRS = ["from", "to", "in", "for", "along", "reach", "reach2", "plot"];
+    FORBIDDEN_2D_ATTRS = ["style", "stroke", "fill", "font-family", "font-size"];
+    JS_PROSE_RE = /"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\$])*`|\/\/[^\n]*|\/\*[\s\S]*?\*\//g;
+    REFUSAL_3D = /(?<![.\w$])(fetch|XMLHttpRequest|WebSocket|eval|Function\s*\(|import\s*\(|require\s*\(|document\b|window\b|globalThis\b|localStorage|sessionStorage|parent\.|top\.|navigator\b|process\b|setTimeout|setInterval|postMessage)/;
+    VALID_3D_API = /* @__PURE__ */ new Set([
+      "box",
+      "sphere",
+      "cylinder",
+      "cone",
+      "torus",
+      "lathe",
+      "dome",
+      "pipe",
+      "capsule",
+      "prism",
+      "wedge",
+      "crystal",
+      "extrude",
+      "tube",
+      "group",
+      "limb",
+      "blob",
+      "loft",
+      "surface",
+      "gear",
+      "coil",
+      "molecule",
+      "person",
+      "repeat",
+      "copy",
+      "mirror",
+      "spot",
+      "put",
+      "join",
+      "axes",
+      "line",
+      "arrow",
+      "arc",
+      "label",
+      "callout",
+      "flow",
+      "show",
+      "hide",
+      "highlight",
+      "fade",
+      "spotlight",
+      "onFrame",
+      "animate",
+      "spin",
+      "orbit",
+      "swing",
+      "slide",
+      "travel",
+      "pulse",
+      "glide",
+      "explode",
+      "steps",
+      "THREE",
+      "scene",
+      "view",
+      "zoomTo",
+      "lookFrom"
+    ]);
+    if (process.argv[1] && import.meta.url === pathToFileURL3(process.argv[1]).href) {
+      const files = process.argv.slice(2);
+      if (!files.length) {
+        console.error("Usage: node scripts/static-qa.mjs <lesson.xml|model.js> [...]");
+        process.exit(1);
+      }
+      const parts = /* @__PURE__ */ new Set();
+      let allPass = true;
+      for (const file of files) {
+        const raw = readFileSync3(file, "utf8");
+        const res = verifyLessonSource(raw, file, parts);
+        if (res.kind === "2d") for (const p of extractDefinedParts(raw)) parts.add(p);
+        console.log(`Static QA (${file}, ${res.kind}): ${res.pass ? "PASS" : "FAIL"} \u2014 ${res.errors.length} error(s), ${res.warnings.length} warning(s)`);
+        for (const e of res.errors) console.log(`  ERROR ${e.scene ? `[scene ${e.scene}] ` : ""}[${e.code}] ${e.message}`);
+        for (const w of res.warnings) console.log(`  WARN  ${w.scene ? `[scene ${w.scene}] ` : ""}[${w.code}] ${w.message}`);
+        if (!res.pass) allPass = false;
+      }
+      if (!allPass) process.exit(1);
     }
   }
 });
@@ -3125,7 +3503,7 @@ __export(draw_exports, {
   sceneOf: () => sceneOf,
   sceneText: () => sceneText
 });
-import { readFileSync as readFileSync3 } from "node:fs";
+import { readFileSync as readFileSync4 } from "node:fs";
 function lessonSystem(scenes) {
   const one = scenes === 1;
   return `You are a teacher who explains by DRAWING. ${one ? "A student in the middle of a lesson asks a question. You answer it with ONE drawing on a fresh sheet of paper, drawn" : "The student watches a sheet of paper while you talk: your marker draws the thing itself,"} part by part, in step with your voice. Nothing is written on the paper except tiny labels; all the explaining is spoken.
@@ -3164,7 +3542,7 @@ ${PAPER}`;
 function handFont() {
   if (hand === void 0) {
     try {
-      hand = readFileSync3(new URL("./runtime/hand.woff2", import.meta.url)).toString("base64");
+      hand = readFileSync4(new URL("./runtime/hand.woff2", import.meta.url)).toString("base64");
     } catch {
       hand = "";
     }
@@ -3265,7 +3643,7 @@ var init_draw = __esm({
     planOf = (text) => /<lesson[^>]*>([\s\S]*?)<scene\b/.exec(text)?.[1]?.replace(/<\/?\w+>/g, "").replace(/\n{2,}/g, "\n").trim() ?? "";
     sourceIn = (text) => /<svg[\s\S]*(?:<\/svg>|$)/.exec(text)?.[0] ?? "";
     svgIn = (source, says) => source ? tidy(source, says) : "";
-    CHECK = readFileSync3(new URL("./check.html", import.meta.url), "utf8");
+    CHECK = readFileSync4(new URL("./check.html", import.meta.url), "utf8");
     sceneText = (scene) => `<scene>
 ${scene.say.map((s) => `<say>${s}</say>`).join("\n")}
 ${scene.source}
@@ -3411,7 +3789,7 @@ var page3d_exports = {};
 __export(page3d_exports, {
   modelPage: () => modelPage
 });
-import { readFileSync as readFileSync4 } from "node:fs";
+import { readFileSync as readFileSync5 } from "node:fs";
 function modelPage(written, mode = "play", startStep = 0) {
   const code = runnable(cleanScene(written)), refused = refusal(code);
   if (refused) throw new Error(refused);
@@ -3422,7 +3800,7 @@ var read2, safe, frame;
 var init_page3d = __esm({
   "kits/3d/page3d.ts"() {
     init_brief3d();
-    read2 = (p) => readFileSync4(new URL(p, import.meta.url), "utf8");
+    read2 = (p) => readFileSync5(new URL(p, import.meta.url), "utf8");
     safe = (s) => s.replace(/<\/script/gi, "<\\/script");
   }
 });
@@ -3436,7 +3814,7 @@ __export(neural_tts_exports, {
   synthesizeSentence: () => synthesizeSentence
 });
 import { spawn as spawn2 } from "node:child_process";
-import { existsSync as existsSync2, mkdtempSync, readFileSync as readFileSync5, rmSync } from "node:fs";
+import { existsSync as existsSync2, mkdtempSync, readFileSync as readFileSync6, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join as join3 } from "node:path";
 function pickVoiceForLanguage(language = "en", override) {
@@ -3549,7 +3927,7 @@ async function synthesizeViaPython(text, voice, opts) {
     if (r.code !== 0 || !existsSync2(outMp3)) {
       throw new Error(`Python edge-tts failed (${r.code}): ${(r.stderr || r.stdout).trim().slice(0, 240)}`);
     }
-    const data = readFileSync5(outMp3);
+    const data = readFileSync6(outMp3);
     if (!data.length) throw new Error("Python edge-tts wrote empty audio");
     let meta = {};
     try {
@@ -3574,7 +3952,7 @@ async function maybeTranscode(sound, bitrate) {
     writeFileSync5(inFile, sound.data);
     const r = await spawnCollect("ffmpeg", ["-y", "-loglevel", "error", "-i", inFile, "-ac", "1", "-ar", "24000", "-b:a", bitrate, outFile], 15e3);
     if (r.code === 0 && existsSync2(outFile)) {
-      const data = readFileSync5(outFile);
+      const data = readFileSync6(outFile);
       if (data.length > 0 && data.length < sound.data.length) return { ...sound, data };
     }
   } catch {
@@ -3700,7 +4078,7 @@ var page_exports = {};
 __export(page_exports, {
   lessonPage: () => lessonPage
 });
-import { existsSync as existsSync3, readFileSync as readFileSync6 } from "node:fs";
+import { existsSync as existsSync3, readFileSync as readFileSync7 } from "node:fs";
 function lessonPage(lesson, pageOptions = {}) {
   const all = Array.isArray(lesson) ? lesson : [lesson];
   const baseCss = read3("sketchpad.css").toString("utf8").replace("./hand.woff2", () => `data:font/woff2;base64,${read3("hand.woff2").toString("base64")}`);
@@ -3737,7 +4115,7 @@ __ext?.refreshChapters?.();
 var read3, stripExport;
 var init_page = __esm({
   "src/page.ts"() {
-    read3 = (name) => readFileSync6(new URL(`../player/${name}`, import.meta.url));
+    read3 = (name) => readFileSync7(new URL(`../player/${name}`, import.meta.url));
     stripExport = (js) => js.replace(/^export\s+/gm, "").replace(/<\/script/gi, "<\\/script");
   }
 });
@@ -3750,7 +4128,7 @@ __export(chapter_pipeline_exports, {
   planProject: () => planProject,
   stitchProject: () => stitchProject
 });
-import { existsSync as existsSync4, mkdirSync as mkdirSync2, readFileSync as readFileSync7, renameSync, writeFileSync as writeFileSync2 } from "node:fs";
+import { existsSync as existsSync4, mkdirSync as mkdirSync2, readFileSync as readFileSync8, renameSync, writeFileSync as writeFileSync2 } from "node:fs";
 import { basename as basename2, extname as extname2, join as join4, resolve as resolve2 } from "node:path";
 function writeJsonAtomic(path, data) {
   const tmp = `${path}.${process.pid}.tmp`;
@@ -3759,7 +4137,7 @@ function writeJsonAtomic(path, data) {
   renameSync(tmp, path);
 }
 function readJson(path) {
-  return JSON.parse(readFileSync7(path, "utf8"));
+  return JSON.parse(readFileSync8(path, "utf8"));
 }
 function extractRecurringTerms(chapters, limit = 16) {
   const counts = /* @__PURE__ */ new Map();
@@ -3918,7 +4296,7 @@ async function buildChapter({ projectDir, chapterRef, inputPath, language, tts =
     chEntry = manifest.chapters.find((c) => c.id === id);
     if (!chEntry) throw new Error(`Chapter ${chapterRef} not found in manifest (1..${manifest.totalChapters}).`);
   }
-  const raw = readFileSync7(resolve2(inputPath), "utf8");
+  const raw = readFileSync8(resolve2(inputPath), "utf8");
   const lang = language || manifest.language || "en";
   const is3d = extname2(inputPath).toLowerCase() === ".js" || !/<(scene|svg|say)\b/i.test(raw) && /api\.steps\s*\(/.test(raw);
   const { checkDocument: checkDocument2, sceneOf: sceneOf2 } = await Promise.resolve().then(() => (init_draw(), draw_exports));
@@ -3949,7 +4327,7 @@ async function buildChapter({ projectDir, chapterRef, inputPath, language, tts =
       parts.push({ kind: "drawing", svg: r.says[1], say: sc.say, doubts: [], picture: "" });
     }
   } else {
-    const code = cleanScene2(raw);
+    const code = cleanScene2(unwrapModel3d(raw).code);
     const r = await browser.inspect(modelPage2(code, "check"));
     if (r.problem || !r.shots.length) throw new Error(`Chapter ${chEntry.id} 3D model failed: ${r.problem || "empty"}`);
     timingReports.push({ scene: 1, ...check3dTimingSync({ code, says: r.says }) });
@@ -4011,6 +4389,7 @@ var PALETTE, STOP;
 var init_chapter_pipeline = __esm({
   async "scripts/chapter-pipeline.mjs"() {
     init_ingest();
+    await init_static_qa();
     await init_timing_qa();
     PALETTE = ["f-blue", "f-orange", "f-green", "f-red", "f-purple", "f-yellow", "f-brown", "f-pink", "f-grey"];
     STOP = /* @__PURE__ */ new Set(["the", "and", "for", "with", "that", "this", "from", "into", "when", "where", "what", "which", "how", "why", "are", "was", "were", "have", "has", "had", "not", "but", "can", "will", "all", "one", "two", "three", "more", "most", "very", "about", "then", "than", "also", "each", "only", "some", "such", "over", "after", "before", "between", "through"]);
@@ -4023,11 +4402,11 @@ __export(cli_export_mp4_exports, {
   exportHtmlToMp4: () => exportHtmlToMp4
 });
 import { spawn as spawn3 } from "node:child_process";
-import { existsSync as existsSync5, mkdirSync as mkdirSync3, mkdtempSync as mkdtempSync2, readFileSync as readFileSync8, rmSync as rmSync2, writeFileSync as writeFileSync3 } from "node:fs";
+import { existsSync as existsSync5, mkdirSync as mkdirSync3, mkdtempSync as mkdtempSync2, readFileSync as readFileSync9, rmSync as rmSync2, writeFileSync as writeFileSync3 } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir as tmpdir2 } from "node:os";
 import { dirname as dirname2, join as join5, resolve as resolve3 } from "node:path";
-import { pathToFileURL as pathToFileURL3 } from "node:url";
+import { pathToFileURL as pathToFileURL4 } from "node:url";
 function runFfmpeg(args) {
   return new Promise((done, reject) => {
     const child = spawn3("ffmpeg", args, { stdio: ["ignore", "ignore", "pipe"] });
@@ -4066,7 +4445,7 @@ async function openSecurePage(html, width = 1280, height = 720) {
   let wsUrl;
   for (const end = Date.now() + 2e4; !wsUrl && Date.now() < end; await wait(100)) {
     try {
-      const [p, at] = readFileSync8(join5(profile, "DevToolsActivePort"), "utf8").trim().split(/\r?\n/);
+      const [p, at] = readFileSync9(join5(profile, "DevToolsActivePort"), "utf8").trim().split(/\r?\n/);
       wsUrl = `ws://127.0.0.1:${p}${at}`;
     } catch {
     }
@@ -4152,7 +4531,7 @@ async function exportHtmlToMp4(htmlPath, outMp4, options = {}) {
   const fps = Math.max(15, Math.min(60, Number(options.fps) || 30));
   const captions = options.captions !== false;
   const voice = options.voice !== false;
-  const html = readFileSync8(resolve3(htmlPath), "utf8");
+  const html = readFileSync9(resolve3(htmlPath), "utf8");
   const target = resolve3(outMp4);
   mkdirSync3(dirname2(target), { recursive: true });
   const page = await openSecurePage(html, aspect === "9:16" ? 720 : 1280, aspect === "9:16" ? 1280 : 720);
@@ -4207,7 +4586,7 @@ var init_cli_export_mp4 = __esm({
       "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
     ];
     wait = (ms) => new Promise((r) => setTimeout(r, ms));
-    if (process.argv[1] && import.meta.url === pathToFileURL3(process.argv[1]).href) {
+    if (process.argv[1] && import.meta.url === pathToFileURL4(process.argv[1]).href) {
       const [inHtml, outMp4, ...flags] = process.argv.slice(2);
       if (!inHtml || !outMp4) {
         console.error("Usage: node scripts/cli-export-mp4.mjs <lesson.html> <out.mp4> [--aspect 16:9|9:16] [--fps 30] [--captions on|off] [--voice on|off]");
@@ -4236,7 +4615,7 @@ var init_cli_export_mp4 = __esm({
 
 // kits/2d/runtime/browser.mjs
 import { spawn as spawn4 } from "node:child_process";
-import { existsSync as existsSync6, mkdtempSync as mkdtempSync3, readFileSync as readFileSync9, rmSync as rmSync3 } from "node:fs";
+import { existsSync as existsSync6, mkdtempSync as mkdtempSync3, readFileSync as readFileSync10, rmSync as rmSync3 } from "node:fs";
 import { tmpdir as tmpdir3 } from "node:os";
 import { join as join6 } from "node:path";
 async function openBrowser({ soft = false } = {}) {
@@ -4246,7 +4625,7 @@ async function openBrowser({ soft = false } = {}) {
   const child = spawn4(path, ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run", "--no-default-browser-check", "--disable-extensions", "--disable-background-networking", "--disable-renderer-backgrounding", "--disable-background-timer-throttling", "--disable-backgrounding-occluded-windows", "--disable-sync", "--hide-scrollbars", "--mute-audio", ...soft ? ["--enable-unsafe-swiftshader", "--use-angle=swiftshader"] : [], "--ignore-gpu-blocklist", "--host-resolver-rules=MAP * ~NOTFOUND", "about:blank"], { stdio: "ignore" });
   let url;
   for (const end = Date.now() + 2e4; !url && Date.now() < end; await wait2(100)) try {
-    const [port, at] = readFileSync9(join6(profile, "DevToolsActivePort"), "utf8").trim().split(/\r?\n/);
+    const [port, at] = readFileSync10(join6(profile, "DevToolsActivePort"), "utf8").trim().split(/\r?\n/);
     url = `ws://127.0.0.1:${port}${at}`;
   } catch {
   }
@@ -4894,7 +5273,7 @@ var init_explain = __esm({
 });
 
 // scripts/sketchpad.mjs
-import { existsSync as existsSync7, mkdirSync as mkdirSync4, readFileSync as readFileSync10, writeFileSync as writeFileSync4 } from "node:fs";
+import { existsSync as existsSync7, mkdirSync as mkdirSync4, readFileSync as readFileSync11, writeFileSync as writeFileSync4 } from "node:fs";
 import { basename as basename3, dirname as dirname3, extname as extname3, join as join7, resolve as resolve4 } from "node:path";
 import { parseArgs } from "node:util";
 var HELP = `node scripts/sketchpad.mjs read <file or link> ... [--question "..."] [--out folder]
@@ -5046,7 +5425,7 @@ if (what === "read") {
   try {
     for (const f of rest) {
       try {
-        got.push(await readSource2(isLink(f) ? { url: f } : { name: basename3(f), data: readFileSync10(f) }, { page: browser.page }));
+        got.push(await readSource2(isLink(f) ? { url: f } : { name: basename3(f), data: readFileSync11(f) }, { page: browser.page }));
       } catch (err) {
         if (!(err instanceof CannotRead2)) throw err;
         console.log(`COULD NOT READ: ${err.message}`);
@@ -5077,11 +5456,13 @@ if (what === "make") {
   const { modelPage: modelPage2 } = await Promise.resolve().then(() => (init_page3d(), page3d_exports));
   const { lessonPage: lessonPage2 } = await Promise.resolve().then(() => (init_page(), page_exports));
   const { check2dTimingSync: check2dTimingSync2, check3dTimingSync: check3dTimingSync2 } = await init_timing_qa().then(() => timing_qa_exports);
+  const { unwrapModel3d: unwrapModel3d2 } = await init_static_qa().then(() => static_qa_exports);
   const out = resolve4(opt.out ?? "lesson.html");
   const sheets = out.replace(/\.html?$/i, "") + "-check";
   const ttsMode = (opt.tts ?? (process.env.SKETCHPAD_VOICE ? "env" : "auto")).toLowerCase();
   const browser = await openInspector2();
   const lessons = [];
+  const sharedDrawn = [];
   mkdirSync4(sheets, { recursive: true });
   let broken3 = 0, n3 = 0;
   const say = (name, run, wrong) => {
@@ -5098,21 +5479,20 @@ ${name}: drawn. LOOK AT ${file}`);
   };
   try {
     for (const f of rest) {
-      const written = readFileSync10(f, "utf8");
+      const written = readFileSync11(f, "utf8");
       const parts = [];
       const lesson = { title: opt.title ?? "", language: opt.language ?? "en", parts };
       lessons.push(lesson);
       if (extname3(f).toLowerCase() !== ".js" && (/\.xml$/i.test(f) || /<(svg|scene|say)\b/i.test(written))) {
         lesson.title = opt.title ?? /<lesson[^>]*title="([^"]*)"/.exec(written)?.[1] ?? "";
         const bodies = [...written.matchAll(/<scene>([\s\S]*?)<\/scene>/g)].map((m) => m[1]);
-        const drawn = [];
         if (!bodies.length) {
           say(basename3(f), null, "It holds no <scene> ... </scene>. See references/draw-2d.md for the form.");
           continue;
         }
         const scenes = bodies.map((b) => {
-          const s = sceneOf2(b, drawn);
-          drawn.push(s.source);
+          const s = sceneOf2(b, sharedDrawn);
+          sharedDrawn.push(s.source);
           return s;
         });
         const results = await Promise.all(scenes.map((s) => s.svg && s.say.length ? browser.inspect(checkDocument2(s)).catch((e) => ({ shots: [], says: [], problem: e.message })) : { shots: [], says: [], problem: s.say.length ? "it has no <svg>" : "it has no <say>" }));
@@ -5129,7 +5509,7 @@ ${name}: drawn. LOOK AT ${file}`);
           parts.push({ kind: "drawing", svg: r.says[1], say: scenes[i].say, doubts: [], picture: "" });
         }
       } else {
-        const code = cleanScene2(written);
+        const code = cleanScene2(unwrapModel3d2(written).code);
         let r;
         try {
           r = await browser.inspect(modelPage2(code, "check"));
@@ -5224,7 +5604,7 @@ if (what === "ask") {
   let failed = "";
   try {
     await pad.explain(
-      { question, view: opt.view, links: more.filter(isLink), files: more.filter((f) => !isLink(f)).map((f) => ({ name: basename3(f), data: readFileSync10(f) })) },
+      { question, view: opt.view, links: more.filter(isLink), files: more.filter((f) => !isLink(f)).map((f) => ({ name: basename3(f), data: readFileSync11(f) })) },
       (e) => {
         const at = `${((Date.now() - began) / 1e3).toFixed(0)} s`;
         if (e.type === "answer") {

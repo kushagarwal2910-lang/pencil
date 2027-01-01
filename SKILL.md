@@ -76,9 +76,21 @@ Useful flags:
 1. **Timing-Sync Delta Check**: `make` automatically runs `scripts/timing-qa.mjs` to catch `EMPTY_BEAT`, `ZERO_VISUAL_DELTA`, `PREMATURE_NARRATION` (talking about a label drawn in a later beat), `OVERLOADED_SENTENCE`, and unmatched color/motion claims. Fix **every** timing error!
 2. **Visual Sheet Inspection**: Open **every** generated check sheet JPG (`lesson-check/*.jpg`) and judge strictly by [references/check.md](references/check.md). Re-read every printed sentence as a stranger. Edit and re-run `make` until accurate (usually 1–2 rounds).
 
-### Tier 2 (Zero-Node / Zero-Chromium)
-- **Python (ChatGPT)**: `python "SKILL/scripts/static_qa.py" lesson.xml` → fix any reported error → `python "SKILL/scripts/package_lesson.py" lesson.xml --out lesson.html --language en`.
-- **JS / Artifact (Claude / Canvas)**: Run `node "SKILL/scripts/static-qa.mjs" lesson.xml` if shell exists, or self-verify every ID/anchor/beat before emitting the Tier 2b HTML Artifact.
+### Tier 2 (Zero-Node / Zero-Chromium — ChatGPT, Claude, Mobile Chat LLMs)
+- **Python Sandbox (ChatGPT Web & Mobile — Fast 1–2 Call Workflow)**:
+  1. **Minimize tool calls & avoid `/mnt/data` `PermissionError`**: Unzip `pencil.zip` into `/tmp/pencil` (NEVER into a new subfolder under `/mnt/data`, which can raise `PermissionError`), and write intermediate `.xml`/`.js` files in `/tmp/`. On Turn 1, unzip `/tmp/pencil` and read `SKILL.md` + the needed reference (`draw-2d.md` or `build-3d.md`) in **ONE** Python call; on follow-up turns, reuse `/tmp/pencil` directly so each follow-up lesson takes only **1 Python call**.
+  2. Write compact, high-craft `/tmp/lesson.xml` (2D: 2–3 focused scenes, ~2,500–5,500 chars total, reusing `<part>`) or `/tmp/model.js` (3D: **ONLY body statements**, never wrap in `function build(api) { ... }`, and use ONLY real `api.*` methods from `references/build-3d.md`).
+  3. When changing state across 2D beats, ALWAYS put `gone="k"` on the replaced element — **never** stack identical shapes on top of each other and **never** cover a scene with a large opaque white `<rect>`.
+  4. Package & verify in ONE step straight to `/mnt/data/<slug>.html`:
+     ```bash
+     python "/tmp/pencil/scripts/package_lesson.py" /tmp/lesson.xml --out /mnt/data/lesson.html --title "Clear Human Title" --language en --captions on
+     ```
+     *(If `static_qa.py` prints any `ERROR` or `WARN`, fix it and re-run `package_lesson.py` until it exits 0 cleanly! For follow-up doubts or multi-chapter lessons, pass multiple files in order: `package_lesson.py /tmp/lesson.xml /tmp/doubt.xml --out /mnt/data/lesson-updated.html --title "..."`.)*
+  5. **In-Chat Delivery Rules (CRITICAL — Keep the User INSIDE the Chat UI)**:
+     - Reply with 1–2 concise sentences summarizing the answer + the plain sandbox link `[lesson.html](sandbox:/mnt/data/lesson.html)` so ChatGPT opens the interactive lesson **directly inside its inline HTML preview pane**.
+     - **NEVER** run web searches, insert unrelated stock images/web widgets, or divert the user to an external browser or website!
+- **HTML Artifact Only (Claude Web & Mobile, ChatGPT Canvas — Zero Python)**:
+  - Run `node "SKILL/scripts/static-qa.mjs" lesson.xml` if a shell exists, or self-verify every ID/anchor/beat, then emit ONE self-contained HTML artifact so it renders natively inside the chat's artifact pane.
 
 ---
 

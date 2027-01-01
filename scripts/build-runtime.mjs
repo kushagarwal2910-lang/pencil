@@ -58,7 +58,7 @@ async function buildBrowserBundle({ full, outfile }) {
   const entrySource = `
 import { compileDrawing, withParts } from './kits/2d/kit.ts';
 import { cleanScene, refusal, runnable } from './kits/3d/brief3d.ts';
-import { mountSketchpad, playMotion } from './player/sketchpad.js';
+import { mountSketchpad } from './player/sketchpad.js';
 import { createVoiceEngine } from './player/voice-engine.js';
 import { exportLessonToMp4 } from './player/export-mp4.js';
 import { enhanceSketchpad } from './player/enhancements.js';
@@ -134,8 +134,39 @@ function loadThreeJs() {
 
 const safeScript = (s) => String(s).replace(/<\\/script/gi, '<\\\\/script');
 
+/**
+ * Unwrap function build(api) { ... } or const build = (api) => { ... } even when
+ * leading // or /* comments precede it or trailing comments follow it.
+ */
+function unwrapModel3d(raw) {
+  let code = String(raw || '').trim().replace(/^\\\`\\\`\\\`\\w*\\s*\\n?/, '').replace(/\\n?\\\`\\\`\\\`\\s*$/, '');
+  const m = /^((?:\\s*(?:\\/\\/[^\\n]*\\n?|\\/\\*[\\s\\S]*?\\*\\/\\s*))*)\\s*(?:export\\s+(?:default\\s+)?)?(?:function\\s+build\\s*\\(\\s*api\\s*\\)\\s*\\{|(?:const|let|var)\\s+build\\s*=\\s*\\(\\s*api\\s*\\)\\s*=>\\s*\\{)/.exec(code);
+  if (!m) return code;
+  const openIdx = m[0].length - 1;
+  let depth = 0, inStr = null, inLine = false, inBlock = false, endIdx = -1;
+  for (let i = openIdx; i < code.length; i++) {
+    const ch = code[i], nxt = code[i + 1] || '';
+    if (inLine) { if (ch === '\\n') inLine = false; }
+    else if (inBlock) { if (ch === '*' && nxt === '/') { inBlock = false; i++; } }
+    else if (inStr) { if (ch === '\\\\') i++; else if (ch === inStr) inStr = null; }
+    else {
+      if (ch === '/' && nxt === '/') { inLine = true; i++; }
+      else if (ch === '/' && nxt === '*') { inBlock = true; i++; }
+      else if (ch === '"' || ch === "'" || ch === '\\\`') inStr = ch;
+      else if (ch === '{') depth++;
+      else if (ch === '}') { depth--; if (depth === 0) { endIdx = i; break; } }
+    }
+  }
+  if (endIdx < 0) return code;
+  const prefix = m[1] || '';
+  const body = code.slice(openIdx + 1, endIdx);
+  let suffix = code.slice(endIdx + 1).trimStart();
+  if (suffix.startsWith(';')) suffix = suffix.slice(1);
+  return (prefix + '\\n' + body + (suffix.trim() ? '\\n' + suffix : '')).trim();
+}
+
 async function buildModelPageInBrowser(written) {
-  const code = runnable(cleanScene(written));
+  const code = runnable(cleanScene(unwrapModel3d(written)));
   const refused = refusal(code);
   if (refused) throw new Error(refused);
   const threeCode = await loadThreeJs();
@@ -147,10 +178,10 @@ async function buildModelPageInBrowser(written) {
     .replace('/*SCENE*/', () => safeScript(code));
 }
 
-function parseXmlLesson(xml, fallbackTitle = '', fallbackLang = 'en') {
+function parseXmlLesson(xml, fallbackTitle = '', fallbackLang = 'en', sharedDrawn = null) {
   const title = /<lesson[^>]*title="([^"]*)"/i.exec(xml)?.[1] || fallbackTitle;
   const bodies = [...xml.matchAll(/<scene\\b[^>]*>([\\s\\S]*?)<\\/scene>/gi)].map((m) => m[1]);
-  const drawn = [];
+  const drawn = sharedDrawn || [];
   const parts = [];
   for (const body of bodies) {
     const say = [...body.matchAll(/<say\\b[^>]*>([\\s\\S]*?)<\\/say>/gi)].map((m) => m[1].replace(/\\s+/g, ' ').trim()).filter(Boolean);
@@ -165,10 +196,10 @@ function parseXmlLesson(xml, fallbackTitle = '', fallbackLang = 'en') {
   return { title, language: fallbackLang, parts };
 }
 
-async function compilePayload(payload) {
+async function compilePayload(payload, sharedDrawn = []) {
   if (Array.isArray(payload)) {
     const out = [];
-    for (const item of payload) out.push(...(await compilePayload(item)));
+    for (const item of payload) out.push(...(await compilePayload(item, sharedDrawn)));
     return out;
   }
   if (payload?.parts) return [payload];
@@ -179,7 +210,7 @@ async function compilePayload(payload) {
     ? payload.kind
     : (/<(scene|svg|say)\\b/i.test(src) ? '2d' : '3d');
   if (kind === '2d') {
-    const lesson = parseXmlLesson(src, title, lang);
+    const lesson = parseXmlLesson(src, title, lang, sharedDrawn);
     if (!lesson.parts.length) throw new Error('No drawable <scene> found in 2D XML payload.');
     return [lesson];
   }
@@ -190,6 +221,10 @@ async function compilePayload(payload) {
 
 async function mount(host, payload, options = {}) {
   ensureStyles();
+  // Wait briefly for Kit Hand woff2 font so SVG label getBBox() measurements are exact.
+  if (document.fonts?.ready) {
+    await Promise.race([document.fonts.ready, new Promise((r) => setTimeout(r, 1200))]).catch(() => {});
+  }
   const voice = createVoiceEngine({ offlineTts: options.offlineTts || 'none' });
   let ext = null;
   const pad = mountSketchpad(host, {

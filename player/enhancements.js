@@ -193,10 +193,34 @@ export function enhanceSketchpad(pad, host, options = {}) {
     if (activeLesson) sel.value = String(activeLesson.firstLine);
   };
 
+  // --- 4. Instant 2D Preview Frame (never show a blank cream card while paused or browsing beats/chapters) ---
+  // Painting the paused preview leaves playback 100% intact because pressing Play sets playing=true
+  // BEFORE calling enter(at) -> show(at, 0), drawing every stroke cleanly from the start of the sentence.
+  const paintPausedPreview = (fullFirst = false) => {
+    try {
+      const st = pad.state?.();
+      if (!st || st.playing || st.at < 0) return;
+      const line = pad.getLines?.()?.[st.at];
+      const part = line?.part;
+      if (part?.kind === 'drawing' && part.svg && part.length > 0) {
+        const targetT = fullFirst && st.at === 0 ? part.length + 0.01 : Math.min(part.length + 0.01, line.from + line.slot);
+        pad.paintAt?.(part.svg, targetT);
+        const pen = part.svg.querySelector?.('[data-pen]');
+        if (pen) pen.style.opacity = '0';
+      }
+    } catch { /* ignore */ }
+  };
+
+  const onSentenceSync = () => {
+    refreshChapters();
+    paintPausedPreview(false);
+  };
+  paintPausedPreview(true);
+
   return {
     setCaptions: (on) => applyCaptions(on, false),
     isCaptionsOn: () => captionsOn,
-    refreshChapters,
+    refreshChapters: onSentenceSync,
     openExport: () => exportBtn?.click(),
   };
 }

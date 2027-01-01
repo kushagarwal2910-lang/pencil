@@ -17,6 +17,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { basename, extname, join, resolve } from 'node:path';
 import { formatTimestamp, ingestSources } from './ingest.mjs';
+import { unwrapModel3d } from './static-qa.mjs';
 import { check2dTimingSync, check3dTimingSync } from './timing-qa.mjs';
 
 const PALETTE = ['f-blue', 'f-orange', 'f-green', 'f-red', 'f-purple', 'f-yellow', 'f-brown', 'f-pink', 'f-grey'];
@@ -241,7 +242,7 @@ export async function buildChapter({ projectDir, chapterRef, inputPath, language
       parts.push({ kind: 'drawing', svg: r.says[1], say: sc.say, doubts: [], picture: '' });
     }
   } else {
-    const code = cleanScene(raw);
+    const code = cleanScene(unwrapModel3d(raw).code);
     const r = await browser.inspect(modelPage(code, 'check'));
     if (r.problem || !r.shots.length) throw new Error(`Chapter ${chEntry.id} 3D model failed: ${r.problem || 'empty'}`);
     timingReports.push({ scene: 1, ...check3dTimingSync({ code, says: r.says }) });
