@@ -38,6 +38,7 @@ export function mountSketchpad(host, options = {}) {
   /** Every sentence of every lesson, in order: { part, k, say, sound, from, slot, dot }. */
   const lines = [], rows = [];
   let row, at = -1, playing = false, heard = options.sound !== false, rate = 1, following = true, t = 0, shown = null, waiting = false, rest = 0, turn = null, ended = false, gone = false;
+  const voiceEngine = options.voiceEngine ?? null;
   const still = matchMedia('(prefers-reduced-motion: reduce)');
   const cam = { x: WIDE / 2, y: HIGH / 2, k: 0.5 }, aim = { x: WIDE / 2, y: HIGH / 2, k: 0.5 };
 
@@ -74,7 +75,7 @@ export function mountSketchpad(host, options = {}) {
 
   function begin({ title = '', language = 'en' } = {}) {
     if (row && !row.done) finish();
-    row = { y: rows.length * ROW, language, parts: [], done: false }; rows.push(row);
+    row = { y: rows.length * ROW, title, language, parts: [], done: false }; rows.push(row);
     const name = el('h2', 'sp-title'); name.textContent = title; name.style.top = `${row.y - 98}px`; world.append(name); row.name = name;
     row.pending = el('div', 'sp-card sp-pending', '<span>Drawing</span>'); place(row.pending, row, 0);
     if (!playing) { following = true; look(row.pending); }
@@ -167,7 +168,7 @@ export function mountSketchpad(host, options = {}) {
   function go(i) { if (i < 0 || i >= lines.length) return; ended = waiting = false; start.hidden = true; enter(i); buttons(); }
   function jump(by) { following = true; go(Math.max(0, Math.min(lines.length - 1, at + by))); }
   function pause() { playing = false; turn?.stop(); turn = null; buttons(); }
-  function resume() { if (!lines.length) return; start.hidden = true; following = true; playing = true; if (ended) { ended = false; go(lines.findIndex((l) => l.part.row === shown.row)); } else { ended = false; enter(Math.max(0, at)); } buttons(); }
+  function resume() { if (!lines.length) return; voiceEngine?.unlock?.(); start.hidden = true; following = true; playing = true; if (ended) { ended = false; go(lines.findIndex((l) => l.part.row === shown.row)); } else { ended = false; enter(Math.max(0, at)); } buttons(); }
   function buttons() {
     play.innerHTML = icon(playing ? 'pause' : 'play'); play.setAttribute('aria-label', playing ? 'Pause' : ended ? 'Play again' : 'Play'); play.title = play.getAttribute('aria-label');
     back.disabled = at <= 0; next.disabled = at >= lines.length - 1; host.dataset.state = waiting ? 'waiting' : playing ? 'playing' : ended ? 'ended' : 'paused';
@@ -190,7 +191,7 @@ export function mountSketchpad(host, options = {}) {
       if (!turn) {
         // Nothing is said of a model before it is there to be seen.
         part.since ??= now; if (part.frame && !part.ready && now - part.since < 6000) return;
-        turn = !heard ? silent(line) : line.sound ? recorded(line) : spoken(line);
+        turn = voiceEngine ? voiceEngine.speak(line, { heard, rate, language: line.part.row.language }) : (!heard ? silent(line) : line.sound ? recorded(line) : spoken(line));
       }
       const p = still.matches ? 1 : turn.said();
       t = Math.max(t, Math.min(end - 0.01, turn.over ? t + dt * line.slot / 0.4 : line.from + p * line.slot));
@@ -216,9 +217,17 @@ export function mountSketchpad(host, options = {}) {
   host.addEventListener('keydown', (e) => { if (e.target.closest('input,textarea,select,button,summary') && e.key === ' ') return; if (e.target.closest('input,textarea,select')) return; if (e.key === ' ') { e.preventDefault(); playing ? pause() : resume(); } if (e.key === 'ArrowRight') jump(1); if (e.key === 'ArrowLeft') jump(-1); });
   return {
     begin, add, finish, load, play: resume, pause, go, tell,
+    refit: () => look(undefined, true),
+    elements: { stage, world, bar, caption, dots },
+    isHeard: () => heard,
+    setHeard: (v) => { heard = Boolean(v); sound.innerHTML = icon(heard ? 'sound' : 'mute'); sound.setAttribute('aria-label', heard ? 'Turn the voice off' : 'Turn the voice on'); sound.title = sound.getAttribute('aria-label'); if (playing) enter(at); },
+    hasRecordedAudio: () => lines.some((l) => Boolean(l.sound?.data)),
+    getLines: () => lines.map((l) => ({ k: l.k, say: l.say, sound: l.sound, from: l.from, slot: l.slot, part: l.part })),
+    getLessons: () => rows.map((r) => ({ title: r.title || '', language: r.language, parts: r.parts, firstLine: Math.max(0, lines.findIndex((l) => l.part.row === r)) })),
+    paintAt, playMotion,
     /** For tests and for apps that keep their own controls. */
     state: () => ({ at, playing, waiting, ended, sentences: lines.length, t, line: lines[at] && { from: lines[at].from, slot: lines[at].slot, k: lines[at].k, say: lines[at].say }, said: turn?.said() ?? null, voice: turn?.kind ?? (turn ? 'silent' : null), camera: { ...cam } }),
-    remove() { gone = true; turn?.stop(); sizes.disconnect(); removeEventListener('message', heardFrom); host.replaceChildren(); host.classList.remove('sketchpad'); },
+    remove() { gone = true; turn?.stop(); voiceEngine?.destroy?.(); sizes.disconnect(); removeEventListener('message', heardFrom); host.replaceChildren(); host.classList.remove('sketchpad'); },
   };
 }
 

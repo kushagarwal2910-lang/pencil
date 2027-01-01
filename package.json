@@ -1,10 +1,25 @@
 {
   "name": "sketchpad",
   "description": "A skill that answers any question, file or link with a drawn, spoken lesson or a 3D model, using any AI model",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=22.18" },
-  "scripts": { "start": "node app/server.mjs" },
-  "dependencies": { "pdfjs-dist": "6.5.438" }
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "start": "node app/server.mjs",
+    "verify:core": "node scripts/verify-core-lock.mjs",
+    "build:runtime": "node scripts/build-runtime.mjs",
+    "test": "node scripts/verify-core-lock.mjs && node --test scripts/tests/*.test.mjs"
+  },
+  "dependencies": {
+    "edge-tts-universal": "^1.4.0",
+    "mediabunny": "^1.66.8",
+    "pdfjs-dist": "6.5.438",
+    "youtubei.js": "^18.3.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
+  }
 }

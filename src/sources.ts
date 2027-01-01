@@ -42,7 +42,24 @@ const LONGEST_SIDE = 1568;
 
 export async function readSource(source: Source, options: ReadOptions): Promise<Material> {
   if ('text' in source) return { name: source.name ?? 'pasted text', kind: 'text', parts: cut(source.text), pictures: [] };
-  if ('url' in source) { const got = await fetchLink(source.url, options); return readFile(got.name, got.data, options, got.type); }
+  if ('url' in source) {
+    if (/(?:youtube\.com|youtu\.be)/i.test(source.url)) {
+      try {
+        const { ingestYoutube, formatTimestamp } = await import('../scripts/ingest.mjs');
+        const yt = await ingestYoutube(source.url);
+        return {
+          name: yt.title,
+          kind: 'text',
+          parts: yt.segments.map((s: any, i: number) => ({ n: i + 1, where: formatTimestamp(s.startMs), text: s.text })),
+          pictures: [],
+        };
+      } catch (err) {
+        throw new CannotRead(err instanceof Error ? err.message : String(err));
+      }
+    }
+    const got = await fetchLink(source.url, options);
+    return readFile(got.name, got.data, options, got.type);
+  }
   return readFile(source.name, source.data, options);
 }
 

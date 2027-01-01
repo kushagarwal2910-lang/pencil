@@ -1,2 +1,7 @@
 node_modules/
 .env
+test-out/
+scratch/
+*.mp4
+!examples/*.mp4
+

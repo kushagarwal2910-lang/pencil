@@ -1,201 +1,126 @@
 # Pencil
 
-**Pencil** is an AI skill that explains anything—questions, PDFs, photographs, slides, documents, or links—as a spoken lesson drawn stroke by stroke on a 2D canvas, or as an interactive 3D model you can turn around and explore. It works for any subject and any language, with no API key required when used as a skill.
+**Pencil** is an open-source, zero-diffusion, zero-API-key AI skill that explains anything—questions, PDFs, slide decks, folders, photographs, web links, or 1–3+ hour YouTube lectures—as a spoken 2D vector animation drawn stroke by stroke, or as an interactive 3D model you can turn around and explore.
 
-Every lesson compiles into a single self-contained HTML file (`lesson.html`) with hand-drawn wobble, animation, lighting, narration synced to each stroke, and interactive 3D controls—playable in any modern browser on desktop or mobile.
-
-**Requirements (to run the renderer):** Node.js **22.18 or newer** and Chrome or Edge (or Chromium) on the machine running it. Run `npm install` inside the skill folder once.
-
----
-
-## For Chat LLMs & AI Assistants (Mobile, Desktop, Web)
-
-If a user pastes this repository URL (`https://github.com/kushagarwal2910-lang/pencil`) and asks you to download, install, or use the **Pencil** skill, use the direct links and instructions below.
-
-### Copy-paste prompt for users
-
-> Download and use the Pencil skill from https://github.com/kushagarwal2910-lang/pencil to explain [your topic, PDF, photo, or link].
-
-### Direct download links
-
-| Download | URL | Use for |
-| --- | --- | --- |
-| **Skill ZIP (`pencil.zip`)** | https://github.com/kushagarwal2910-lang/pencil/releases/latest/download/pencil.zip | Ready-to-upload skill archive with `pencil/` as the root folder (compatible with Claude Desktop/Web/Mobile custom skill upload and manual installs). |
-| **Repository ZIP (`main`)** | https://github.com/kushagarwal2910-lang/pencil/archive/refs/heads/main.zip | Latest full repository snapshot as a ZIP file. |
-
-### Direct raw file URLs
-
-Chat LLMs on mobile, web, or desktop with URL-fetching can read the skill instructions directly without cloning:
-
-- **`SKILL.md` (main instructions):** https://raw.githubusercontent.com/kushagarwal2910-lang/pencil/main/SKILL.md
-- **2D drawing & animation guide:** https://raw.githubusercontent.com/kushagarwal2910-lang/pencil/main/references/draw-2d.md
-- **3D model guide:** https://raw.githubusercontent.com/kushagarwal2910-lang/pencil/main/references/build-3d.md
-- **Visual check rubric:** https://raw.githubusercontent.com/kushagarwal2910-lang/pencil/main/references/check.md
-- **CLI entrypoint:** https://raw.githubusercontent.com/kushagarwal2910-lang/pencil/main/scripts/sketchpad.mjs
-
-### How an LLM should execute this skill
-
-- **If you have a shell / sandbox / computer-use environment (with Node >= 22.18 and Chrome, Edge, or Chromium):**
-  1. Clone the repository (`git clone https://github.com/kushagarwal2910-lang/pencil.git pencil`) or download and extract `pencil.zip` from the link above.
-  2. Run `npm install` once inside the extracted `pencil/` folder.
-  3. Read `SKILL.md` and follow steps 1–5 strictly:
-     - Read user files or links with `node "<SKILL>/scripts/sketchpad.mjs" read ...`
-     - Read the full `references/draw-2d.md` (for 2D canvas lessons saved as `lesson.xml`) or `references/build-3d.md` (for 3D models saved as `model.js`).
-     - Render and check with `node "<SKILL>/scripts/sketchpad.mjs" make lesson.xml --out lesson.html --language en` (or `model.js`).
-     - Visually inspect every generated check sheet against `references/check.md`, fix anything wrong, and re-run `make`.
-     - Deliver the standalone `lesson.html` to the user and tell them to press Play.
-  4. Keep generated files (`lesson.xml`, `model.js`, `lesson.html`) in the user's working folder, not inside the skill folder.
-
-- **If you are a chat LLM on mobile or web without a local Node/Chrome runtime:**
-  1. Fetch `SKILL.md` and the relevant reference (`references/draw-2d.md` or `references/build-3d.md`) from the raw URLs above so you follow the exact 2D/3D lesson language, timing, and visual rules.
-  2. Generate the exact `lesson.xml` or `model.js` source for the user, and/or share the direct [`pencil.zip`](https://github.com/kushagarwal2910-lang/pencil/releases/latest/download/pencil.zip) download link so they can upload it into an app that supports custom skills (such as Claude Desktop, Claude.ai web, or Claude mobile) or run it locally with Node.js.
+Every lesson uses the **exact same clean player UI** across desktop and mobile, now upgraded with:
+- **Universal Cross-LLM Compatibility**: Runs cleanly on Desktop CLIs, Gemini Task Mode, **Mobile/Web ChatGPT** (Python-only packager), **Mobile/Web Claude** (zero-Node HTML Artifacts), and plain-text chats (GitHub Pages `#z=` viewer).
+- **Bulletproof 3-Layer Mobile Voice Engine**: Pre-baked zero-API-key neural voices (Layer 1) + hardened `speechSynthesis` with async voice polling & fuzzy locale matching (Layer 2) + deterministic WPM silent clock & opt-in WASM TTS (Layer 3). Zero `"English is not supported by the device"` errors!
+- **Optional Captions (`CC`)**: Clean toggle right in the control bar (`--captions on|off`), persisted safely even inside sandboxed iframes.
+- **Deterministic MP4 Export (Zero-LLM)**: One-click export directly inside `lesson.html` (or `--export-mp4` in CLI) using `mediabunny` WebCodecs H.264 + AAC for **2D & 3D**, **with voice or silent**, in **Landscape 16:9 (1280×720)** or **Portrait 9:16 (720×1280)**.
+- **Unlimited Long-Form Chapter Loop**: Ingest 1–3+ hour YouTube videos, 100+ page PDFs, or 90+ slide PPTXs via `plan → build-chapter → status → stitch` with persistent `visual_bible.json` continuity and full resumability.
+- **Narration-to-Visual Delta Timing QA**: Automatically catches empty beats, premature label narration, overloaded sentences, and unmatched color/motion claims—both with Chromium (`scripts/timing-qa.mjs`) and without Chromium (`scripts/static-qa.mjs`, `scripts/static_qa.py`).
+- **Core Engine Lock (0% Modification Guarantee)**: `.pencil-core-lock.sha256` locks all 20 core 2D/3D engine files & specs (`npm run verify:core`).
 
 ---
 
-## Install in Agentic LLMs & Coding Agents
+## Quick Start by Platform
 
-Because this repository is a standard `SKILL.md` agent skill, you can install it across desktop and CLI agents:
-
-### Skills CLI (universal)
-
-Works across Claude Code, Cursor, Codex, Antigravity, Gemini CLI, Windsurf, Copilot, and other compatible agents:
+### 1. Desktop CLIs & Coding Agents (Claude Code, Cursor, Codex, Antigravity, Gemini CLI)
 
 ```bash
 npx skills add kushagarwal2910-lang/pencil
+# or: git clone https://github.com/kushagarwal2910-lang/pencil.git pencil
+cd pencil && npm install
 ```
 
-Then run `npm install` once inside the installed `pencil/` skill directory.
+Then ask your agent:
+- *"Use pencil to explain how a four-stroke engine works."*
+- *"Use pencil to build a 3D interactive quadcopter drone showing thrust, yaw, and pitch."*
+- *"Use pencil on this 2-hour YouTube lecture link and explain every chapter."*
 
-### Claude Code
+Direct CLI usage (Node 22.18+, or use `dist/sketchpad-cli.mjs` on Node 18+):
 
 ```bash
-# Global (all projects)
-git clone https://github.com/kushagarwal2910-lang/pencil.git ~/.claude/skills/pencil
-cd ~/.claude/skills/pencil && npm install
-
-# Or inside a single project
-git clone https://github.com/kushagarwal2910-lang/pencil.git .claude/skills/pencil
-cd .claude/skills/pencil && npm install
+# Build 2D or 3D lesson with pre-baked neural voice + timing QA + optional MP4
+node scripts/sketchpad.mjs make lesson.xml --out lesson.html --language en --tts auto --captions on
+node scripts/sketchpad.mjs make model.js --out drone.html --language en --export-mp4 drone-16x9.mp4 --aspect 16:9
 ```
 
-### Claude Desktop / Claude.ai (Web & Mobile)
+### 2. Gemini Task Mode (Desktop & Mobile)
 
-1. Download [`pencil.zip`](https://github.com/kushagarwal2910-lang/pencil/releases/latest/download/pencil.zip).
-2. Open **Settings → Capabilities → Skills → Upload skill**.
-3. Select `pencil.zip`. (When running the scripts in a sandbox or locally, Node.js 22.18+, Chrome/Edge/Chromium, and `npm install` are required.)
+Paste the repo link or attach `pencil.zip` and ask:
+> Use the Pencil skill from https://github.com/kushagarwal2910-lang/pencil to explain [topic / PDF / YouTube link / photo].
 
-### Cursor
+Gemini Task Mode runs **Tier 1** automatically, pre-bakes neural voice MP3s inside `lesson.html` (fixing mobile WebView speech errors), verifies timing sync + visual contact sheets, and delivers one playable `lesson.html` with `CC` toggle and `Export MP4`.
 
-```bash
-git clone https://github.com/kushagarwal2910-lang/pencil.git ~/.cursor/skills/pencil
-cd ~/.cursor/skills/pencil && npm install
-```
+### 3. Mobile & Web ChatGPT (No Node.js / No Chromium — Tier 2a)
 
-*(Use `.cursor/skills/pencil` for a project-only install.)*
+ChatGPT runs in a Python-only sandbox. Upload `pencil.zip` (or share the raw links below) and ChatGPT automatically uses **Tier 2a**:
+1. Generates `lesson.xml` or `model.js` using its native multimodal understanding of whatever you uploaded/pasted.
+2. Runs `python scripts/static_qa.py lesson.xml` (checks IDs, anchors, bounds, and timing sync).
+3. Runs `python scripts/package_lesson.py lesson.xml --out lesson.html --language en` to output a single downloadable self-contained `lesson.html`.
 
-### Codex / Antigravity / Universal `.agents`
+### 4. Mobile & Web Claude (HTML Artifacts — Tier 2b)
 
-```bash
-git clone https://github.com/kushagarwal2910-lang/pencil.git ~/.agents/skills/pencil
-cd ~/.agents/skills/pencil && npm install
-```
+Claude Artifacts have no bash/Node/Chromium. Upload `pencil.zip` (Settings → Capabilities → Skills → Upload skill) or paste the raw URLs. Claude generates a single self-contained HTML Artifact containing the compact `lesson.xml` / `model.js` payload + `dist/pencil-browser-runtime.min.js` loader, which compiles and renders the exact same 2D/3D Pencil lesson directly in your phone's browser!
 
-*(Use `.agents/skills/pencil` for a project-only install.)*
+### 5. Plain-Text Chats / Instant Share Link (Tier 3)
 
-### Gemini CLI / Antigravity (global config)
-
-```bash
-git clone https://github.com/kushagarwal2910-lang/pencil.git ~/.gemini/config/skills/pencil
-cd ~/.gemini/config/skills/pencil && npm install
-```
-
-### Manual ZIP Download (any platform, mobile or desktop)
-
-1. Download [`pencil.zip`](https://github.com/kushagarwal2910-lang/pencil/releases/latest/download/pencil.zip) (or [`main.zip`](https://github.com/kushagarwal2910-lang/pencil/archive/refs/heads/main.zip)).
-2. Extract it into your agent's skills folder as `pencil/`.
-3. Run `npm install` once inside `pencil/`.
+Open [`docs/index.html`](docs/index.html) (or GitHub Pages `https://kushagarwal2910-lang.github.io/pencil/`), paste any `lesson.xml` or `model.js`, press **Play Lesson**, or click **Copy Share Link** for a 1-tap `#z=` URL.
 
 ---
 
-## How to Use It
+## Unlimited Long-Form Chapter Loop (YouTube / 100+ Page PDF / 90+ Slide PPT)
 
-Once installed, simply ask your agent to explain anything with Pencil:
+```bash
+# 1. Segment into resumable chapters + create visual_bible.json
+#    (Multimodal host LLMs should analyze natively first and pass --notes brief.md!)
+node scripts/sketchpad.mjs plan "https://www.youtube.com/watch?v=VIDEO_ID" --project ./course --language en
 
-- **2D animated canvas lesson:** *"Use pencil to explain how a four-stroke engine works."*
-- **Interactive 3D model:** *"Show me a 3D model of a volcano with cut-open layers in Hindi using pencil."*
-- **From a PDF, photo, slides, or link:** *"Read chapter4.pdf and explain the braking distance problem visually on the canvas."*
-- **Multilingual lessons:** Ask in English (`en`), Hindi (`hi`), Spanish (`es`), Arabic (`ar`), or any other language—labels, narration, and voice automatically match your language.
-- **Follow-up doubts:** *"I didn't understand why friction points that way—add a follow-up scene to the same lesson."* The agent adds one new scene right onto the same `lesson.html` keeping shapes and colours consistent.
+# 2. Check progress
+node scripts/sketchpad.mjs status --project ./course
+
+# 3. Build chapters one by one (or in parallel subagents) — 100% resumable
+node scripts/sketchpad.mjs build-chapter 1 --project ./course --input ch01.xml --tts auto
+node scripts/sketchpad.mjs build-chapter --next --project ./course --input ch02.xml --tts auto
+
+# 4. Stitch into ONE unified multi-chapter lesson.html (+ optional full-lesson MP4)
+node scripts/sketchpad.mjs stitch --project ./course --out course.html --export-mp4 course.mp4 --aspect 16:9
+```
 
 ---
 
-## Other Ways to Use This Repository
+## CLI Options Reference
 
-### As a standalone web app
+| Flag | Values | Purpose |
+| --- | --- | --- |
+| `--tts` | `auto` \| `neural` \| `browser` \| `none` | Layer 1 pre-baked Edge neural MP3s (default `auto`), browser-only, or silent clock |
+| `--tts-voice` | e.g. `hi-IN-SwaraNeural` | Override neural voice for any language |
+| `--tts-bitrate` | e.g. `24k`, `32k` | Optional lean mono MP3 re-encode via `ffmpeg` |
+| `--captions` | `on` \| `off` | Initial `CC` captions state (user can toggle live anytime) |
+| `--offline-tts` | `none` \| `piper` | Opt-in lazy WASM TTS adapter fallback when offline |
+| `--export-mp4` | `<file.mp4>` | Deterministic CLI MP4 export via WebCodecs / ffmpeg |
+| `--aspect` | `16:9` \| `9:16` | Landscape (`1280×720`) or Portrait (`720×1280`) |
+| `--fps` | `15`–`60` (default `30`) | Deterministic virtual clock frame rate |
 
-Copy `.env.example` to `.env`, name your model there, run `npm start`, and open `http://localhost:4321`.
+---
 
-### Inside your own product
+## Integrity Checks & Build Scripts
 
-```ts
-import { openSketchpad } from './src/explain.ts';
-import { connect } from './src/llm.ts';
-
-const pad = await openSketchpad({ model: connect({ format: 'openai', url: 'https://api.openai.com/v1', key: KEY, model: MODEL }) });
-await pad.explain({ question, files: [{ name: 'notes.pdf', data: buffer }], links: [], view: 'auto', lessonSoFar }, (event) => send(event));
+```bash
+npm run verify:core     # Verifies all 20 locked 2D/3D core files against .pencil-core-lock.sha256
+npm run build:runtime   # Rebuilds dist/pencil-browser-runtime*.min.js & dist/sketchpad-cli.mjs
+node scripts/static-qa.mjs lesson.xml   # Zero-Chromium JS pre-flight + timing-sync QA
+python scripts/static_qa.py lesson.xml  # Zero-Chromium Python pre-flight + timing-sync QA
 ```
 
-Open one sketchpad for the whole server and share it. In the page:
+---
 
-```js
-import { mountSketchpad } from './player/sketchpad.js';     // and link player/sketchpad.css
-const pad = mountSketchpad(element);
-// answer -> pad.begin(event)     scene -> pad.add(event.scene)     done or failed -> pad.finish()
-```
+## Architecture (0% Modification of Core 2D/3D Engines)
 
-`app/server.mjs` and `app/index.html` are a complete example of both halves. Before others use it, add your own sign-in and a limit on how much each person may ask.
-
-| Event | What it holds |
+| Path | Role |
 | --- | --- |
-| `progress` | `step`: reading, thinking, drawing or building |
-| `note` | Something to tell the student: a file that could not be read, pages left out |
-| `answer` | The answer in words, with `title` and `language`. Show it at once; the drawing follows |
-| `scene` | One drawing or model, checked, with its sentences. `doubts` says what may still be wrong in it; the player shows a small notice |
-| `done` | `recap`: keep it, and send it back as `lessonSoFar` with the next doubt |
-| `failed` | What went wrong, in words to show |
-
-To put a drawing on another canvas, take `scene.svg`: it is ordinary SVG. The timing of every stroke is written on it.
-
-## The model
-
-- `connect` speaks two formats. `openai` covers OpenAI, Gemini, Mistral, DeepSeek, Groq, OpenRouter, Ollama, LM Studio and most others. `claude` is for Claude. For anything else, pass your own function: `async ({ system, user, pictures, onText, signal }) => text`.
-- It has to see pictures, write answers of about 8,000 tokens, and hold about 32,000 in memory. Without sight it can still draw, but photographs and scans cannot be read and nothing is checked: set `checker: 'none'`, or name a `checker` and a `reader` that can see.
-- The stronger the model, the truer the lessons. A small one makes serious mistakes in about half its answers, and the check finds only part of them.
-
-## The voice
-
-By default the student's browser speaks, free and with no key. For a recorded voice pass `voice: connectVoice({ url, key, model, voice })`, or your own function that turns a sentence into sound. Either way the voice is the clock: the drawing goes exactly as far as the sentence has been said.
-
-## What it reads
-
-PDF (scans too), JPEG, PNG, WebP, GIF, PowerPoint, Word, Excel, EPUB, text, web pages, and links to any of these. Not old `.ppt` and `.doc` files, HEIC photographs, sound, video, or pages behind a sign-in: the student is told what to send instead. Links into your own network are refused.
-
-## What is here
-
-Everything from the original engine is included intact and unchanged:
-
-| Path | What it is |
-| --- | --- |
-| `SKILL.md` | Main skill instructions read by any compatible AI agent |
-| `references/` | `draw-2d.md` (2D drawing & animation kit), `build-3d.md` (3D model kit), `check.md` (visual check rubric) |
-| `scripts/sketchpad.mjs` | CLI runner (`read`, `make`, `ask`) used by agents and users |
-| `kits/2d/` | 2D compiler, geometry engine, hand-drawn wobble/lighting/animation runtime, and inspector |
-| `kits/3d/` | 3D model kit, `three.js` r128 runtime, page generator, and inspector |
-| `player/` | Interactive canvas & 3D lesson player (`sketchpad.js`, `sketchpad.css`, `hand.woff2`) |
-| `src/` | Full pipeline: `explain.ts`, `sources.ts`, `plan.ts`, `llm.ts`, `voice.ts`, `page.ts`, `settings.ts` |
-| `app/` | Standalone example web app (`server.mjs`, `index.html`) |
-| `examples/` | Finished playable lessons: `braking-from-a-pdf.html`, `ladder-from-a-photo.html`, `volcano-3d-hindi.html`, `zip-and-a-follow-up.html` |
+| `kits/2d/`, `kits/3d/`, `references/draw-2d.md`, `references/build-3d.md` | **STRICT READ-ONLY** core 2D/3D engines & specs (locked in `.pencil-core-lock.sha256`) |
+| `player/voice-engine.js` | 3-layer mobile-hardened voice engine (pre-baked `<audio>` + hardened `speechSynthesis` + silent clock / opt-in Piper WASM) |
+| `player/export-mp4.js`, `player/vendor/mediabunny.min.js` | Deterministic virtual-clock 2D/3D MP4 exporter (16:9 & 9:16, voice/silent, captions on/off) |
+| `player/enhancements.js`, `player/enhancements.css` | Minimal native-matching `CC` toggle, Export MP4 popover, and multi-chapter jumper |
+| `src/neural-tts.ts` | Build-time zero-API-key neural TTS (`edge-tts-universal` + Python `edge-tts` fallback) |
+| `scripts/timing-qa.mjs` | Narration-to-visual delta timing QA (2D & 3D) |
+| `scripts/static-qa.mjs`, `scripts/static_qa.py`, `scripts/package_lesson.py` | Zero-Chromium Tier 2 verifiers & ChatGPT Python packager |
+| `scripts/build-runtime.mjs` | Builds Tier 2 browser runtimes & Node 18+ CLI bundle (`dist/`) |
+| `scripts/ingest.mjs`, `scripts/ingest_helper.py`, `scripts/chapter-pipeline.mjs` | Unlimited YouTube/PDF/PPTX/DOCX ingestion & resumable chapter-loop engine |
+| `docs/index.html` | Tier 3 GitHub Pages zero-install `#z=` lesson viewer |
 
 ## License
 
-Everything here is yours, except `three.js` (MIT) and `pdfjs-dist` (Apache-2.0).
+Pencil core is yours, except `three.js` (MIT), `pdfjs-dist` (Apache-2.0), `mediabunny` (MPL-2.0), `youtubei.js` (MIT), `esbuild` (MIT). Optional neural TTS backends: `edge-tts-universal` (AGPL-3.0) / Python `edge-tts` (LGPL-3.0) — used solely as build-time CLI tools to synthesize audio files.
