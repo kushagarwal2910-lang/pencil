@@ -238,6 +238,13 @@ window.PencilRuntime = { version: '2.0.0', mount, compilePayload, parseXmlLesson
 await buildBrowserBundle({ full: false, outfile: resolve(dist, 'pencil-browser-runtime.min.js') });
 await buildBrowserBundle({ full: true, outfile: resolve(dist, 'pencil-browser-runtime-full.min.js') });
 
+// Self-host the full offline 2D+3D runtime inside docs/ so GitHub Pages needs zero external CDNs.
+const { copyFileSync } = await import('node:fs');
+const docsDir = resolve(root, 'docs');
+mkdirSync(docsDir, { recursive: true });
+copyFileSync(resolve(dist, 'pencil-browser-runtime-full.min.js'), resolve(docsDir, 'pencil-browser-runtime-full.min.js'));
+console.log(`Copied full runtime to ${resolve(docsDir, 'pencil-browser-runtime-full.min.js')}`);
+
 // --- Node 18+-compatible pre-bundled CLI (skips TypeScript stripping requirement) ---
 await build({
   entryPoints: [resolve(root, 'scripts/sketchpad.mjs')],
