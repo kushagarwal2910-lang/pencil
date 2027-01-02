@@ -161,7 +161,9 @@ export function verify2dXml(xml, extraParts = null) {
           if (/^-?\d/.test(val.trim())) continue;
         }
         const bareId = val.split(/[.+@:]/)[0].trim();
-        if (bareId && /^[a-zA-Z_][\w-]*$/.test(bareId) && !ids.has(bareId)) {
+        if (['for', 'in', 'plot'].includes(ra) && bareId && !ids.has(bareId)) {
+          errors.push({ scene: si + 1, code: 'MISSING_REF', message: `<${tag} ${ra}="${val}"> must reference an existing element id (not a number or missing id).` });
+        } else if (bareId && /^[a-zA-Z_][\w-]*$/.test(bareId) && !ids.has(bareId)) {
           errors.push({ scene: si + 1, code: 'MISSING_REF', message: `<${tag} ${ra}="${val}"> references unknown id "${bareId}".` });
         }
       }
@@ -224,7 +226,14 @@ export function verify2dXml(xml, extraParts = null) {
     }
     const seenGeom = new Map();
     for (const b of [...beatXml.keys()].sort((a, c) => a - c)) {
-      for (const tm of (beatXml.get(b) || '').matchAll(/<(rect|circle|ellipse|shape)\b[^>]*>/gi)) {
+      const chunk = beatXml.get(b) || '';
+      for (const gm of chunk.matchAll(/<([a-z]+)\b[^>]*\bgone\s*=\s*["'](\d+)["'][^>]*>/gi)) {
+        const goneN = Number(gm[2]);
+        if (goneN <= b) {
+          errors.push({ scene: si + 1, code: 'GONE_ON_BIRTH', message: `<${gm[1]}> inside <beat n="${b}"> has gone="${goneN}" (must be > ${b}, otherwise it vanishes immediately).` });
+        }
+      }
+      for (const tm of chunk.matchAll(/<(rect|circle|ellipse|shape)\b[^>]*>/gi)) {
         const tag = tm[1].toLowerCase();
         const attrs = parseAttrs(tm[0]);
         if (tag === 'rect' && b > 0) {

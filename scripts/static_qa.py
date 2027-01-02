@@ -233,7 +233,9 @@ def verify_2d_xml(xml: str, extra_parts: set | None = None) -> dict:
                 if ra in ("from", "to", "along") and re.match(r'^-?\d', val.strip()):
                     continue
                 bare_id = re.split(r'[.+@:]', val)[0].strip()
-                if bare_id and re.match(r'^[a-zA-Z_][\w-]*$', bare_id) and bare_id not in ids:
+                if ra in ("for", "in", "plot") and bare_id and bare_id not in ids:
+                    errors.append({"scene": si, "code": "MISSING_REF", "message": f'<{tag} {ra}="{val}"> must reference an existing element id (not a number or missing id).'})
+                elif bare_id and re.match(r'^[a-zA-Z_][\w-]*$', bare_id) and bare_id not in ids:
                     errors.append({"scene": si, "code": "MISSING_REF", "message": f'<{tag} {ra}="{val}"> references unknown id "{bare_id}".'})
             for val in attrs.values():
                 for am in ANCHOR_RE.finditer(val):
@@ -279,10 +281,18 @@ def verify_2d_xml(xml: str, extra_parts: set | None = None) -> dict:
             idx = int(bm.group(1))
             beat_xml[idx] = beat_xml.get(idx, "") + "\n" + bm.group(2)
 
-        # Detect duplicate stacked shapes across beats without gone="..." and giant opaque cover boxes in beat > 0.
+        # Detect duplicate stacked shapes across beats without gone="...", gone <= beat, and giant opaque cover boxes in beat > 0.
         seen_geom = {}
         for b in sorted(beat_xml.keys()):
             chunk = beat_xml[b]
+            for gm in re.finditer(r'<([a-z]+)\b[^>]*\bgone\s*=\s*["\'](\d+)["\'][^>]*>', chunk, re.I):
+                gone_n = int(gm.group(2))
+                if gone_n <= b:
+                    errors.append({
+                        "scene": si,
+                        "code": "GONE_ON_BIRTH",
+                        "message": f'<{gm.group(1)}> inside <beat n="{b}"> has gone="{gone_n}" (must be > {b}, otherwise it vanishes immediately).',
+                    })
             for tm in re.finditer(r'<(rect|circle|ellipse|shape)\b[^>]*>', chunk, re.I):
                 tag = tm.group(1).lower()
                 attrs = parse_attrs(tm.group(0))

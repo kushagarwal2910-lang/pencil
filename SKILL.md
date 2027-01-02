@@ -27,7 +27,9 @@ Never leave a mobile user stuck with a raw `.html` code dump! Pick the exact del
 | **Desktop CLIs** *(Claude Code, Cursor, Codex, Antigravity, Gemini CLI)* | Build local `lesson.html` with Chromium contact-sheet QA + pre-baked neural voice (`sketchpad.mjs make`) **AND** print the shareable GitHub Pages `#v1` link (`sketchpad.mjs link`). |
 | **Text-Only Mobile Chat LLMs** *(no Python, no Node, no Artifacts)* | Output ONE clean fenced `lesson.xml` or `model.js` code block + a 1-tap **`[▶ Paste & Play in Pencil](https://kushagarwal2910-lang.github.io/pencil/play/#paste)`** link (one tap reads the clipboard and launches full-screen). |
 
-> **CRITICAL ANTI-HALLUCINATION RULE**: NEVER try to base64-encode or zlib-compress bytes in your own text tokens—LLMs corrupt binary streams! ALWAYS run `scripts/encode_link.py` (Python stdlib), the 5-line Python snippet below, or `node scripts/sketchpad.mjs link` to generate `#v1` URLs. If you have neither Python nor Node, use `#paste` mode instead.
+> **CRITICAL ANTI-HALLUCINATION RULE**: NEVER try to base64-encode or zlib-compress bytes in your own text tokens—LLMs corrupt binary streams! ALWAYS run `scripts/encode_link.py` (Python stdlib), the 5-line Python snippet below, or `node scripts/sketchpad.mjs link` to generate `#v1` URLs.
+>
+> **NEVER GIVE UP IN PLAIN TEXT**: Once the Pencil skill is active in a chat, answer **every** explanation question, follow-up doubt, or uploaded file/link with a real 2D (`lesson.xml`) or 3D (`model.js`) Pencil lesson. If Python/Code Interpreter is unavailable or hits a rate limit mid-chat, **immediately fall back to Text-Only `#paste` Mode** — still write the full, clean `lesson.xml` or `model.js` code block and give the 1-tap `[▶ Paste & Play in Pencil](https://kushagarwal2910-lang.github.io/pencil/play/#paste)` link!
 
 ---
 
@@ -64,12 +66,13 @@ Write spoken narration and labels in the student's language (`en`, `hi`, `es`, `
 ## 3. Build, QA & Deliver
 
 ### A. ChatGPT Mobile APK & Web (Zero-Node, Zero-Chromium — Fast 1–2 Python Calls)
-1. **Conserve quota & avoid `/mnt/data` `PermissionError`**: Unzip `pencil.zip` into `/tmp/pencil` and write working files to `/tmp/`. On Turn 1, unzip `/tmp/pencil` and read `SKILL.md` + the needed reference (`draw-2d.md` or `build-3d.md`) in **ONE** Python call; on follow-up turns, reuse `/tmp/pencil` so each lesson uses **1 Python call**.
-2. **Validate & encode into instant `#v1` link(s) in ONE command**:
+1. **Conserve Free-tier quota (NEVER waste 3 Python calls exploring the zip!)**: In **ONE single Python call** on Turn 1, extract `pencil.zip` to `/tmp/pencil` and read ONLY `SKILL.md` + the single needed reference (`references/draw-2d.md` for 2D OR `references/build-3d.md` for 3D — skip `references/check.md` since ChatGPT has no Chromium contact sheets). On follow-up turns, reuse `/tmp/pencil` directly so every lesson takes **1 Python call total**.
+2. **ALWAYS use `encode_link.py` in ChatGPT (NEVER `package_lesson.py` or `.html` downloads!)**:
    ```bash
    python "/tmp/pencil/scripts/encode_link.py" /tmp/lesson.xml --title "Clear Human Title" --language en --captions on --voice on
    ```
-   - Automatically runs `static_qa.py` (fix any reported `ERROR`/`WARN` and re-run until exit 0).
+   - ChatGPT Mobile APK opens `.html` attachments as raw code — ONLY `#v1` links open the rendered Pencil animation on Android/iOS!
+   - `encode_link.py` automatically runs `static_qa.py` (fix any reported `ERROR` and re-run until exit 0).
    - For lessons ≤ 8 KB compressed, outputs ONE clickable link:
      `[▶ Open Interactive Pencil Lesson](https://kushagarwal2910-lang.github.io/pencil/play/#v1.<mode>.<lang>.<opts>.<payload>)`
    - For **long / multi-chapter lessons (> 8 KB compressed)**, NEVER truncate or simplify! `encode_link.py` automatically splits at chapter / `<scene>` boundaries (carrying forward shared `<part>` definitions) and prints clickable `Chapter 1/N ... Chapter N/N` links (`#v1.part.<lessonId>.<idx>.<total>...`) that auto-stitch in the user's browser via IndexedDB! Pass `--bundle-out /mnt/data/lesson.pencil` if the user also wants a 1-file offline bundle.
