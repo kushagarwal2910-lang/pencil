@@ -3,7 +3,16 @@
 **Pencil** is a 100% pure-skill (zero-MCP, zero-backend, zero-API-key) 2D & 3D vector-native animation explainer for **every AI chat app and coding agent**. Paste this repository URL into **ChatGPT (Mobile APK & Web)**, **Claude (Mobile & Desktop)**, **Gemini (Task Mode & Web)**, **Claude Code**, **Cursor**, **Codex**, or **Antigravity** and ask it to explain *anything*—questions, PDFs, slide decks, folders, photos, web pages, or 1–3+ hour YouTube lectures.
 
 > **Live Instant Player**: [`https://kushagarwal2910-lang.github.io/pencil/play/`](https://kushagarwal2910-lang.github.io/pencil/play/)  
-> **1-Click Zero-Script Chat Skill Zip (22 KB — Works in Gemini Chat, Claude, ChatGPT, DeepSeek, Kimi)**: [`https://kushagarwal2910-lang.github.io/pencil/pencil-chat.zip`](https://kushagarwal2910-lang.github.io/pencil/pencil-chat.zip) (also mirrored at [`pencil.zip`](https://kushagarwal2910-lang.github.io/pencil/pencil.zip))
+> **Default Edge-TTS Neural Voice Proxy**: `https://pencil-tts-proxy.kush-pencil.workers.dev` (zero API key, `<150 ms` cached, 100+ studio languages)
+
+## Choose Your App — 1-Click Skill Downloads
+
+| App / Platform | Download / Install | How It Works (Zero Errors) |
+| --- | --- | --- |
+| **Claude (Mobile APK, Desktop & Web)** | [`pencil.skill`](https://kushagarwal2910-lang.github.io/pencil/pencil.skill) | Runs `python3 scripts/build_artifact.py` → stamps **100% inline** 2D & 3D runtime (zero external `<script src>`, zero CSP blocks!) + **`Voice & MP4 ↗`** button |
+| **Gemini Chat / DeepSeek / Kimi / Qwen** | [`pencil-chat.zip`](https://kushagarwal2910-lang.github.io/pencil/pencil-chat.zip) | **100% pure Markdown (3 files, 0 scripts)** — never triggers Gemini's executable-script block; renders HTML Canvas with 3s CSP watchdog |
+| **ChatGPT (Mobile APK & Web)** | [`pencil.zip`](https://kushagarwal2910-lang.github.io/pencil/pencil.zip) | 1-call Python `static_qa.py` + `encode_link.py` → 1-tap `#v1` link (`<= 4,500` chars, auto-splits long 2D & 3D); zero raw `.html` code dumps |
+| **Desktop CLIs & Gemini Task Mode** | `npx skills add kushagarwal2910-lang/pencil` | Full Node + Chromium visual contact-sheet QA, pre-baked neural MP3s, resumable chapter loop & CLI MP4 export |
 
 ---
 
@@ -20,43 +29,28 @@ git clone https://github.com/kushagarwal2910-lang/pencil.git pencil && cd pencil
 ```
 Then read `SKILL.md` and run `node scripts/sketchpad.mjs make lesson.xml --out lesson.html --language en --tts auto` (use `dist/sketchpad-cli.mjs` on Node 18–21).
 
-### 2. Zero-Script HTML Artifacts (Gemini Chat/Canvas, Claude Mobile & Desktop, DeepSeek, Kimi)
-**Run ZERO scripts and ZERO base64** (so Gemini Chat never refuses Pencil for executable code!). Fetch:
+### 2. Claude (Mobile APK, Desktop & Web — Zero-CSP Native Inline Artifacts)
+Upload [`pencil.skill`](https://kushagarwal2910-lang.github.io/pencil/pencil.skill). Claude reads `SKILL.md` + `references/draw-2d.md` (or `build-3d.md`), writes `/tmp/lesson.xml` (or `/tmp/model.js`), and runs:
+```bash
+python3 scripts/build_artifact.py /tmp/lesson.xml --out lesson.html --title "Clear Human Title" --language en
+```
+This validates with `static_qa.py`, embeds the untouched inline runtime (`runtime/pencil-claude-2d.min.js` or `runtime/pencil-claude-3d.min.js`) with **zero external `<script src>` requests**, renders natively inside Claude's strict CSP, and wires the toolbar **`Voice & MP4 ↗`** button to the verified `#v1` link.
+
+### 3. Gemini Chat, DeepSeek, Kimi & Qwen (Zero-Script HTML Canvas)
+Upload [`pencil-chat.zip`](https://kushagarwal2910-lang.github.io/pencil/pencil-chat.zip) (**strictly 3 pure Markdown files, 0 scripts** — never refused by Gemini Chat!). Fetch:
 - Zero-script skill: `https://raw.githubusercontent.com/kushagarwal2910-lang/pencil/main/chat-skill/SKILL.md`
 - For **2D**: `https://raw.githubusercontent.com/kushagarwal2910-lang/pencil/main/references/draw-2d.md`
 - For **3D**: `https://raw.githubusercontent.com/kushagarwal2910-lang/pencil/main/references/build-3d.md`
 
-Then output ONE ~18-line HTML artifact putting your raw `<lesson>...</lesson>` inside `<script id="pencil-src" type="text/pencil-xml" data-lang="en">` (or raw 3D body inside `type="text/pencil-3d" data-title="..."`):
-```html
-<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Lesson Title</title>
-<style>html,body{margin:0;height:100%;background:#fbf8ef}#pad{height:100vh;height:100dvh}</style></head>
-<body>
-<main id="pad"></main>
-<script id="pencil-src" type="text/pencil-xml" data-lang="en" data-captions="on">
-<lesson title="Lesson Title">...</lesson>
-</script>
-<script src="https://cdn.jsdelivr.net/gh/kushagarwal2910-lang/pencil@main/dist/pencil-browser-runtime.min.js" onerror="var s=document.createElement('script');s.src='https://kushagarwal2910-lang.github.io/pencil/pencil-browser-runtime-full.min.js';document.head.append(s);"></script>
-<script>(function go(){if(!window.PencilRuntime)return setTimeout(go,40);window.PencilRuntime.mountFromElement('#pad','#pencil-src');})();</script>
-</body></html>
-```
+Output the Path A HTML artifact from `chat-skill/SKILL.md` (includes a built-in **3-second CSP watchdog** fallback to `Copy & Open in Pencil Player ↗`).
 
-### 3. ChatGPT (Mobile APK & Web) — Bulletproof 1-Call Roundtrip `#v1` Link
-1. Fetch `chat-skill/SKILL.md` + `references/draw-2d.md` (or `build-3d.md`) from the raw URLs above.
-2. Author `/tmp/lesson.xml` (2D) or `/tmp/model.js` (3D — body statements only, `// TITLE: ...` on line 1).
-3. In **ONE single Python stdlib call** WITH mandatory roundtrip verification (strictly keeping each URL under **4,500 chars** — auto-split along `<scene>` boundaries if longer; **NEVER** encode base64 in LLM tokens, **NEVER** emit a `.html` download):
-   ```python
-   import zlib, base64
-   raw = open('/tmp/lesson.xml', 'rb').read()
-   co = zlib.compressobj(9, zlib.DEFLATED, -15)
-   b64 = base64.urlsafe_b64encode(co.compress(raw) + co.flush()).decode('ascii').rstrip('=')
-   pad = '=' * (-len(b64) % 4)
-   assert zlib.decompress(base64.urlsafe_b64decode(b64 + pad), -15) == raw
-   print(f"[▶ Open Interactive Pencil Lesson](https://kushagarwal2910-lang.github.io/pencil/play/#v1.2d.en.cc1v1.{b64})")
-   ```
-4. Reply with 1–2 concise sentences + the clickable **`[▶ Open Interactive Pencil Lesson](...)`** link.
+### 4. ChatGPT (Mobile APK & Web) — Bulletproof 1-Call Roundtrip `#v1` Link
+Upload [`pencil.zip`](https://kushagarwal2910-lang.github.io/pencil/pencil.zip) (or fetch `chatgpt-skill/SKILL.md` + `references/`).
+1. Author `/tmp/lesson.xml` (2D) or `/tmp/model.js` (3D — body statements only, `// TITLE: ...` on line 1).
+2. Run `python /tmp/pencil/scripts/encode_link.py /tmp/lesson.xml --language en` (runs `static_qa.py` + roundtrip `assert` + keeps every 2D & 3D `#v1` link strictly `<= 4,500` chars via automatic IndexedDB splitting; **NEVER** encode base64 in LLM tokens, **NEVER** emit a `.html` download).
+3. Reply with 1–2 concise sentences + the clickable **`[▶ Open Interactive Pencil Lesson](...)`** link.
 
-### 4. Text-Only / Python Rate-Limited Mobile Chats
+### 5. Text-Only / Python Rate-Limited Mobile Chats
 Output ONE clean fenced `<lesson>...</lesson>` or `model.js` block + `[▶ Open Interactive Pencil Lesson](https://kushagarwal2910-lang.github.io/pencil/play/#paste)`.
 
 ---
@@ -127,7 +121,9 @@ python scripts/static_qa.py lesson.xml  # Zero-Chromium Python pre-flight + timi
 | --- | --- |
 | `kits/2d/`, `kits/3d/`, `references/draw-2d.md`, `references/build-3d.md` | **STRICT READ-ONLY** core 2D/3D engines & specs (locked in `.pencil-core-lock.sha256`) |
 | `docs/play/index.html`, `docs/play/inflate-raw.js`, `docs/play/sw.js` | Static GitHub Pages `#v1` / `#paste` instant player with RFC 1951 fallback, IndexedDB multi-chapter stitching & offline Service Worker |
-| `chat-skill/SKILL.md`, `docs/pencil-chat.zip`, `docs/pencil.zip` | 100% pure zero-script Markdown chat skill package (0 `.py`/`.mjs`/`.sh` files — works in Gemini Chat, Claude, ChatGPT, DeepSeek, Kimi) |
+| `claude-skill/SKILL.md`, `scripts/build_artifact.py`, `docs/pencil.skill` | Dedicated Claude Mobile/Desktop zero-CSP inline skill bundle (`pencil-claude-2d.min.js` + `pencil-claude-3d.min.js`, zero external `<script src>`, `Voice & MP4 ↗` button) |
+| `chat-skill/SKILL.md`, `docs/pencil-chat.zip` | 100% pure zero-script Markdown bundle (3 files, 0 scripts — works in Gemini Chat, DeepSeek, Kimi, Qwen) |
+| `chatgpt-skill/SKILL.md`, `docs/pencil.zip` | ChatGPT Mobile APK & Web bundle (`encode_link.py` + `static_qa.py` → 1-tap `#v1` links for 2D & 3D, zero `.html` code dumps) |
 | `workers/tts-proxy/` | Optional zero-cost Cloudflare Worker Edge-TTS proxy (100k req/day free tier, 100+ studio voices <300ms) |
 | `player/voice-engine.js` | 3-layer mobile-hardened voice engine (pre-baked `<audio>` + hardened `speechSynthesis` + Piper WASM / silent clock) |
 | `player/export-mp4.js`, `player/export-audio.js`, `player/vendor/mediabunny.min.js` | Deterministic virtual-clock 2D/3D MP4 exporter (16:9 & 9:16, voice/silent, captions on/off) + standalone Audio download (`.m4a`/`.wav`) & on-demand Piper WASM synthesis |
