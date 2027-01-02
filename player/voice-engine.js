@@ -182,13 +182,15 @@ export function createVoiceEngine(options = {}) {
       return createSilentClock(line, rate);
     }
 
-    options.onStatus?.('Loading neural voice…');
+    // Delay loading pill by 450ms so fast Edge-TTS Worker hits (<400ms) feel instantaneous with zero UI flicker!
+    const statusTimer = setTimeout(() => { if (!stopped && !inner && !fallback) options.onStatus?.('Loading neural voice…'); }, 450);
     synthFn(line.say, language, {
       piperUrl: options.piperUrl,
       piperVoice: options.piperVoice,
       ttsProxyUrl,
       onProgress: (p) => { if (!stopped && p?.label) options.onStatus?.(p.label); },
     }).then((clip) => {
+      clearTimeout(statusTimer);
       if (stopped) return;
       options.onStatus?.('');
       if (clip?.data) {
@@ -211,20 +213,22 @@ export function createVoiceEngine(options = {}) {
         }
         inner = playRecorded(line, rate);
       } else {
-        fallback = createSilentClock(line, rate);
+        fallback = readVoices().length ? playSpeechSynthesis(line, language, rate, false) : createSilentClock(line, rate);
       }
     }).catch(() => {
+      clearTimeout(statusTimer);
       if (stopped) return;
       options.onStatus?.('');
-      fallback = createSilentClock(line, rate);
+      fallback = readVoices().length ? playSpeechSynthesis(line, language, rate, false) : createSilentClock(line, rate);
     });
 
     return {
-      get kind() { return inner ? readyKind : fallback ? 'silent' : 'neural-loading'; },
+      get kind() { return inner ? readyKind : fallback ? fallback.kind : 'neural-loading'; },
       said: () => (inner ? inner.said() : fallback ? fallback.said() : 0),
       get over() { return inner ? inner.over : fallback ? fallback.over : false; },
       stop() {
         stopped = true;
+        clearTimeout(statusTimer);
         options.onStatus?.('');
         inner?.stop?.();
         fallback?.stop?.();
@@ -346,14 +350,32 @@ export function createVoiceEngine(options = {}) {
     };
   }
 
+  function hasProxy() {
+    if (ttsProxyUrl) return true;
+    try { return Boolean(globalThis.__pencilGetTtsProxy?.()); } catch { return false; }
+  }
+
+  function prefetchFirst(pad) {
+    if (preferredMode === 'device' || preferredMode === 'silent' || !hasProxy()) return;
+    const synthFn = globalThis.__pencilSynthesizeSentence;
+    const lines = pad?.getLines?.();
+    if (typeof synthFn !== 'function' || !Array.isArray(lines) || !lines.length) return;
+    const first = lines[0];
+    if (!first?.say || first.sound?.data) return;
+    const lang = preferredLang || first.part?.row?.language || pad?.getLessons?.()?.[0]?.language || 'en';
+    synthFn(first.say, lang, { ttsProxyUrl, proxyOnly: true })
+      .then((clip) => { if (clip?.data && !first.sound?.data) pad.setLineSound?.(0, clip); })
+      .catch(() => {});
+  }
+
   function speak(line, { heard = true, rate = 1, language = 'en' } = {}) {
     const lang = preferredLang || language || 'en';
     if (!heard || preferredMode === 'silent') return createSilentClock(line, rate);
-    // Tier A: pre-baked embedded audio (or cached neural clip)
+    // Tier A: pre-baked embedded audio (or prefetched/cached neural clip) -> 0ms playback!
     if (line.sound && line.sound.data) return playRecorded(line, rate);
-    // Tier B/C: explicit neural mode OR Cloudflare proxy configured
-    if (preferredMode === 'neural' || ttsProxyUrl) return playNeural(line, lang, rate);
-    // Tier D with automatic Tier B neural fallback if device speechSynthesis is empty/broken!
+    // Tier C/B: explicit neural mode OR default/configured Edge-TTS Cloudflare Worker proxy
+    if (preferredMode === 'neural' || (preferredMode === 'auto' && hasProxy())) return playNeural(line, lang, rate);
+    // Tier D with automatic Tier B Piper WASM fallback if device speechSynthesis is empty/broken!
     if (offlineMode === 'piper' && !readVoices().length) return playNeural(line, lang, rate);
     return playSpeechSynthesis(line, lang, rate, preferredMode !== 'device');
   }
@@ -361,6 +383,7 @@ export function createVoiceEngine(options = {}) {
   return {
     unlock,
     speak,
+    prefetchFirst,
     waitForVoices,
     setPreference: ({ mode, language } = {}) => {
       if (mode) preferredMode = mode;

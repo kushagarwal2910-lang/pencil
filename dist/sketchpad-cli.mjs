@@ -757,6 +757,28 @@ ${fixed.join("\n")}
   }
   return chunks;
 }
+function split3dIntoChunks(src, title, maxBytes) {
+  const lines2 = String(src || "").split(/\r?\n/);
+  if (lines2.length <= 1) return [{ kind: "3d", title, source: src }];
+  const chunks = [];
+  let cur = [];
+  let idx = 1;
+  for (const ln of lines2) {
+    const cand = [...cur, ln].join("\n");
+    const { bytes } = deflateRawB64Url(cand);
+    if (cur.length && bytes > maxBytes) {
+      chunks.push({ kind: "3d", title: `${title} (Part ${idx})`, source: cur.join("\n") });
+      idx++;
+      cur = [ln];
+    } else {
+      cur.push(ln);
+    }
+  }
+  if (cur.length) {
+    chunks.push({ kind: "3d", title: chunks.length ? `${title} (Part ${idx})` : title, source: cur.join("\n") });
+  }
+  return chunks;
+}
 function encodeItems(items, {
   language = "en",
   captions = "on",
@@ -777,8 +799,8 @@ function encodeItems(items, {
 ${src}`;
       }
       const { b64, bytes } = deflateRawB64Url(src);
-      if (bytes <= maxBytes) {
-        const url = `${base}#v1.${mode}.${lang}.${opts}.${b64}`;
+      const url = `${base}#v1.${mode}.${lang}.${opts}.${b64}`;
+      if (bytes <= maxBytes && url.length <= 4500) {
         return {
           chained: false,
           lessonId: null,
@@ -790,8 +812,8 @@ ${src}`;
     } else {
       const bundleJson = JSON.stringify(items);
       const { b64, bytes } = deflateRawB64Url(bundleJson);
-      if (bytes <= maxBytes) {
-        const url = `${base}#v1.bundle.${lang}.${opts}.${b64}`;
+      const url = `${base}#v1.bundle.${lang}.${opts}.${b64}`;
+      if (bytes <= maxBytes && url.length <= 4500) {
         return {
           chained: false,
           lessonId: null,
@@ -815,7 +837,9 @@ ${src}`;
       let src = item.source;
       if (item.title && !/^\/\/\s*TITLE:/m.test(src)) src = `// TITLE: ${item.title}
 ${src}`;
-      expanded.push({ ...item, source: src });
+      const { bytes } = deflateRawB64Url(src);
+      if (bytes <= maxBytes) expanded.push({ ...item, source: src });
+      else expanded.push(...split3dIntoChunks(src, item.title, maxBytes));
     }
   }
   const seed = expanded.map((x) => `${x.title}:${x.source.length}`).join("|");

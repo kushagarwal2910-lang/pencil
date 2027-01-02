@@ -27,7 +27,7 @@ Whenever the user uploads or pastes a PDF, PPT, photo, document, webpage, or You
 ## 2. Deliver Immediately Using Your Chat App's Best Native Path
 
 ### Path A — Gemini Canvas, Claude Artifacts, DeepSeek HTML Preview, Kimi HTML Preview (Zero Scripts, Instant Popup!)
-Output **ONE** compact self-contained HTML artifact (~18 lines + your raw lesson inside `<script id="pencil-src">`). Zero scripts run in chat, zero base64 encoding, instant interactive popup:
+Output **ONE** compact self-contained HTML artifact (~18 lines + your raw lesson inside `<script id="pencil-src">`). Zero scripts run in chat, zero base64 encoding, instant interactive popup — with a built-in **3-second CSP watchdog** that automatically shows a consumer-friendly **"Copy & Open in Pencil Player ↗"** card if a sandbox (like Claude Artifacts) blocks external scripts:
 
 - For **2D**, set `type="text/pencil-xml"` and put your raw `<lesson title="...">...</lesson>` inside:
 ```html
@@ -42,7 +42,7 @@ Output **ONE** compact self-contained HTML artifact (~18 lines + your raw lesson
 </lesson>
 </script>
 <script src="https://cdn.jsdelivr.net/gh/kushagarwal2910-lang/pencil@main/dist/pencil-browser-runtime.min.js" onerror="var s=document.createElement('script');s.src='https://kushagarwal2910-lang.github.io/pencil/pencil-browser-runtime-full.min.js';document.head.append(s);"></script>
-<script>(function go(){if(!window.PencilRuntime)return setTimeout(go,40);window.PencilRuntime.mountFromElement('#pad','#pencil-src');})();</script>
+<script>(function(){var t0=Date.now(),U='https://kushagarwal2910-lang.github.io/pencil/play/#paste';(function go(){if(window.PencilRuntime)return window.PencilRuntime.mountFromElement('#pad','#pencil-src');if(Date.now()-t0<3000)return setTimeout(go,50);var p=document.getElementById('pad'),el=document.getElementById('pencil-src'),src=(el&&el.textContent||'').trim(),tp=(el&&el.getAttribute('type')||''),tt=(el&&el.getAttribute('data-title')||'');if(tp.indexOf('3d')>-1&&tt&&!/^\/\/\s*TITLE:/m.test(src))src='// TITLE: '+tt+'\n'+src;p.style.cssText='display:grid;place-items:center;padding:20px;min-height:100vh;font:16px/1.5 -apple-system,system-ui,sans-serif;background:#fbf8ef;color:#1d212b;box-sizing:border-box';p.innerHTML='<div style="width:min(440px,100%);background:#fff;border-radius:22px;padding:28px 24px;text-align:center;box-shadow:0 0 0 1px #e4decb,0 16px 40px #00000014"><h1 style="margin:0 0 8px;font-size:22px">Open Interactive Pencil Lesson</h1><p style="margin:0 0 18px;color:#636875;font-size:14px">This preview blocks external scripts. Open your lesson in Pencil Player with full voice &amp; MP4 export.</p><button id="p-go" type="button" style="width:100%;border:0;border-radius:14px;padding:14px 18px;font:600 15px system-ui,sans-serif;background:#2f5fc4;color:#fff;cursor:pointer">Copy &amp; Open in Pencil Player &#8599;</button><div id="p-fb" style="display:none;margin-top:14px;text-align:left"><p style="margin:0 0 6px;font-size:12px;color:#636875">Copy the lesson below, then tap Open Pencil Player:</p><textarea id="p-ta" readonly style="width:100%;height:110px;padding:10px;border-radius:10px;border:1px solid #d9d2bf;font:12px/1.4 monospace;box-sizing:border-box"></textarea><a href="'+U+'" target="_blank" rel="noopener" style="display:inline-block;margin-top:8px;color:#2f5fc4;font-weight:600;font-size:13px">Open Pencil Player &#8599;</a></div></div>';document.getElementById('p-go').onclick=function(){var ta=document.getElementById('p-ta'),fb=document.getElementById('p-fb');function showFb(){ta.value=src;fb.style.display='block';ta.focus();ta.select();}function launch(){var w=window.open(U,'_blank','noopener');if(!w)showFb();}if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(src).then(launch,function(){showFb();try{if(document.execCommand('copy'))launch();}catch(e){}});}else{showFb();try{if(document.execCommand('copy'))launch();}catch(e){}}};})();})();</script>
 </body></html>
 ```
 - For **3D**, change the `<script id="pencil-src">` tag to:
@@ -57,7 +57,7 @@ Output **ONE** compact self-contained HTML artifact (~18 lines + your raw lesson
 **CRITICAL RULES FOR CHATGPT**:
 - **NEVER** base64-encode or compress bytes in your own text tokens (it corrupts the link!).
 - **NEVER** output a downloadable `.html` file in ChatGPT (ChatGPT Mobile APK opens `.html` files as raw source code!).
-- Keep every single `#v1` URL strictly **under 4,500 characters** so mobile Markdown parsers never trim it. If longer, automatically split along `<scene>` boundaries into chained `#v1.part.<id>.<idx>.<total>...` links (the player auto-stitches them in IndexedDB!).
+- Keep every single `#v1` URL strictly **under 4,500 characters** so mobile Markdown parsers never trim it. If longer, automatically split cleanly (at `<scene>` boundaries for 2D, or newline/statement boundaries for 3D) into chained `#v1.part.<id>.<idx>.<total>.<mode>.<lang>.<opts>...` links (the player auto-stitches them in IndexedDB!).
 
 Write `/tmp/lesson.xml` (or `/tmp/model.js`) and run this exact stdlib-only snippet WITH mandatory roundtrip verification in **one Python call**:
 
@@ -67,6 +67,7 @@ import zlib, base64, hashlib, re
 mode, lang, opts = '2d', 'en', 'cc1v1'  # '2d' or '3d'; opts: cc1/cc0 + v1/v0
 raw_text = open('/tmp/lesson.xml', 'r', encoding='utf-8').read()
 BASE = 'https://kushagarwal2910-lang.github.io/pencil/play/'
+MAX_URL = 4500
 
 def enc(txt):
     raw = txt.encode('utf-8')
@@ -78,24 +79,41 @@ def enc(txt):
 
 b64 = enc(raw_text)
 url = f"{BASE}#v1.{mode}.{lang}.{opts}.{b64}"
-if len(url) <= 4500 or mode != '2d':
+if len(url) <= MAX_URL:
     print(f"[▶ Open Interactive Pencil Lesson]({url})")
 else:
-    scenes = re.findall(r'<scene\b[^>]*>[\s\S]*?</scene>', raw_text, re.I)
-    title = (re.search(r'<lesson[^>]*title="([^"]*)"', raw_text) or [None, 'Lesson'])[1]
-    lid = hashlib.sha256(raw_text.encode()).hexdigest()[:8]
-    parts, cur = [], []
-    for sc in scenes:
-        cand = f'<lesson title="{title}">\n' + '\n'.join(cur + [sc]) + '\n</lesson>'
-        if cur and len(f"{BASE}#v1.part.{lid}.1.9.2d.{lang}.{opts}.{enc(cand)}") > 4500:
+    lid = hashlib.sha256(raw_text.encode('utf-8')).hexdigest()[:8]
+    parts = []
+    if mode == '2d':
+        scenes = re.findall(r'<scene\b[^>]*>[\s\S]*?</scene>', raw_text, re.I)
+        title = (re.search(r'<lesson[^>]*title="([^"]*)"', raw_text) or [None, 'Lesson'])[1]
+        cur = []
+        for sc in scenes:
+            cand = f'<lesson title="{title}">\n' + '\n'.join(cur + [sc]) + '\n</lesson>'
+            if cur and len(f"{BASE}#v1.part.{lid}.99.99.2d.{lang}.{opts}.{enc(cand)}") > MAX_URL:
+                parts.append(f'<lesson title="{title} (Part {len(parts)+1})">\n' + '\n'.join(cur) + '\n</lesson>')
+                cur = [sc]
+            else:
+                cur.append(sc)
+        if cur:
             parts.append(f'<lesson title="{title} (Part {len(parts)+1})">\n' + '\n'.join(cur) + '\n</lesson>')
-            cur = [sc]
-        else:
-            cur.append(sc)
-    if cur:
-        parts.append(f'<lesson title="{title} (Part {len(parts)+1})">\n' + '\n'.join(cur) + '\n</lesson>')
+    else:
+        lines, cur = raw_text.splitlines(), []
+        for ln in lines:
+            cand = '\n'.join(cur + [ln])
+            if cur and len(f"{BASE}#v1.part.{lid}.99.99.3d.{lang}.{opts}.{enc(cand)}") > MAX_URL:
+                parts.append('\n'.join(cur))
+                cur = [ln]
+            else:
+                cur.append(ln)
+        if cur:
+            parts.append('\n'.join(cur))
+        assert '\n'.join(parts) == '\n'.join(lines)
+    label = 'Chapter' if mode == '2d' else 'Part'
     for i, p in enumerate(parts, 1):
-        print(f"- [▶ Chapter {i}/{len(parts)}]({BASE}#v1.part.{lid}.{i}.{len(parts)}.2d.{lang}.{opts}.{enc(p)})")
+        u = f"{BASE}#v1.part.{lid}.{i}.{len(parts)}.{mode}.{lang}.{opts}.{enc(p)}"
+        assert len(u) <= MAX_URL, f"Part {i} exceeded {MAX_URL} chars ({len(u)})"
+        print(f"- [▶ {label} {i}/{len(parts)}]({u})")
 ```
 
 Reply with 1–2 concise sentences explaining the answer + the exact clickable Markdown link(s) printed above.

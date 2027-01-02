@@ -98,11 +98,33 @@
     background: var(--paper); color: var(--soft); font: 500 15px inherit;
   }
   #boot.show { display: grid; }
+
+  #partWait {
+    position: fixed; inset: 0; z-index: 48; display: none; place-items: center; padding: 20px;
+    background: var(--paper);
+    background-image: radial-gradient(#d9d2bf 1px, transparent 1.4px);
+    background-size: 26px 26px;
+  }
+  #partWait.show { display: grid; }
+  .pw-pills { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin: 16px 0 6px; }
+  .pw-pill { padding: 6px 12px; border-radius: 999px; font-size: 13px; font-weight: 600; border: 1px solid #d9dce3; background: #f7f8fa; color: var(--soft); }
+  .pw-pill.ok { border-color: #b7d3bc; background: #eef8f0; color: #1f6b33; }
 </style>
 </head>
 <body>
 <main id="pad"></main>
 <div id="boot">Opening your lesson…</div>
+<div id="partWait" role="status" aria-live="polite">
+  <div class="card">
+    <div class="badge-mark" aria-hidden="true">
+      <svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor"><path d="M12 2 3 7v10l9 5 9-5V7l-9-5zm0 2.3L18.6 8 12 11.7 5.4 8 12 4.3zM5 9.8l6 3.4v6.5l-6-3.4V9.8zm8 9.9v-6.5l6-3.4v6.5l-6 3.4z"/></svg>
+    </div>
+    <h1 id="pwTitle">Part Saved</h1>
+    <p id="pwSub" class="sub">Tap the next part in your chat to open the full 3D lesson.</p>
+    <div id="pwPills" class="pw-pills"></div>
+    <div id="meta">Parts stay saved privately in your browser</div>
+  </div>
+</div>
 
 <button id="partBadge" type="button" aria-expanded="false">Chapters</button>
 <aside id="partDrawer" role="dialog" aria-label="Lesson Chapters">
@@ -137,8 +159,8 @@
 </div>
 <input id="fileInput" type="file" accept=".xml,.js,.pencil,.json,.html,.txt" hidden>
 
-<script src="./inflate-raw.js?v=2.2.0"></script>
-<script src="../pencil-browser-runtime-full.min.js?v=2.2.0" onerror="const s=document.createElement('script');s.src='https://cdn.jsdelivr.net/gh/kushagarwal2910-lang/pencil@main/dist/pencil-browser-runtime-full.min.js';document.head.append(s);"></script>
+<script src="./inflate-raw.js?v=2.3.0"></script>
+<script src="../pencil-browser-runtime-full.min.js?v=2.3.0" onerror="const s=document.createElement('script');s.src='https://cdn.jsdelivr.net/gh/kushagarwal2910-lang/pencil@main/dist/pencil-browser-runtime-full.min.js';document.head.append(s);"></script>
 <script>
 (function () {
   const $ = (id) => document.getElementById(id);
@@ -286,6 +308,7 @@
 
   function showFriendlyRecovery(message) {
     $('boot').classList.remove('show');
+    $('partWait').classList.remove('show');
     $('loader').classList.add('show');
     const el = $('notice');
     if (message) {
@@ -295,6 +318,27 @@
       el.textContent = '';
       el.classList.remove('show');
     }
+  }
+
+  function showPartWait(total, partsMap, titleHint) {
+    $('boot').classList.remove('show');
+    $('loader').classList.remove('show');
+    const loadedCount = partsMap.size;
+    const missing = [];
+    for (let i = 1; i <= total; i++) if (!partsMap.has(i)) missing.push(i);
+    const nextLabel = missing.length === 1 ? `Part ${missing[0]} of ${total}` : `Parts ${missing.join(', ')} of ${total}`;
+    $('pwTitle').textContent = titleHint ? `${titleHint} (${loadedCount}/${total} saved)` : `Part ${loadedCount} of ${total} Saved`;
+    $('pwSub').textContent = `Go back to your chat and tap ${nextLabel} — the full 3D lesson will open automatically.`;
+    const pills = $('pwPills');
+    pills.innerHTML = '';
+    for (let i = 1; i <= total; i++) {
+      const span = document.createElement('span');
+      const ok = partsMap.has(i);
+      span.className = 'pw-pill' + (ok ? ' ok' : '');
+      span.textContent = ok ? `✓ Part ${i}` : `○ Part ${i}`;
+      pills.append(span);
+    }
+    $('partWait').classList.add('show');
   }
 
   // --- IndexedDB Multi-Chapter Persistence (Unlimited Chained Lessons) ---
@@ -369,11 +413,12 @@
       $('partDrawer').classList.remove('open');
       return;
     }
-    const { total, partsMap, lessonId } = activeChained;
+    const { total, partsMap, lessonId, stitched3d } = activeChained;
     const loadedCount = partsMap.size;
-    $('partBadge').textContent = `Chapters ${loadedCount}/${total} ▾`;
+    const noun = stitched3d ? '3D Parts' : 'Chapters';
+    $('partBadge').textContent = `${noun} ${loadedCount}/${total} ▾`;
     $('partBadge').classList.add('show');
-    $('pdTitle').textContent = `Chapters (${loadedCount}/${total} loaded)`;
+    $('pdTitle').textContent = `${noun} (${loadedCount}/${total} loaded)`;
     const ul = $('pdList');
     ul.innerHTML = '';
 
@@ -388,10 +433,12 @@
       if (rec) {
         const pos = sortedLoaded.indexOf(i);
         btn.className = 'pd-item' + (i === activeIndex ? ' active' : '');
-        const cleanTitle = rec.title || `Chapter ${i}`;
-        btn.textContent = /^ch(?:apter)?\s*\d+/i.test(cleanTitle) ? `✓ ${cleanTitle}` : `✓ Ch ${i}: ${cleanTitle}`;
+        const cleanTitle = rec.title || (stitched3d ? `Part ${i}` : `Chapter ${i}`);
+        btn.textContent = stitched3d
+          ? `✓ Part ${i}/${total}`
+          : (/^ch(?:apter)?\s*\d+/i.test(cleanTitle) ? `✓ ${cleanTitle}` : `✓ Ch ${i}: ${cleanTitle}`);
         btn.onclick = () => {
-          const targetLesson = padLessons[pos];
+          const targetLesson = stitched3d ? padLessons[0] : padLessons[pos];
           if (targetLesson && typeof targetLesson.firstLine === 'number') {
             mounted.pad.go(targetLesson.firstLine);
           }
@@ -401,17 +448,24 @@
       } else {
         btn.className = 'pd-item missing';
         btn.disabled = true;
-        btn.textContent = `○ Ch ${i} — tap Chapter ${i} in your chat`;
+        btn.textContent = stitched3d ? `○ Part ${i} — tap Part ${i} in your chat` : `○ Ch ${i} — tap Chapter ${i} in your chat`;
       }
       li.append(btn);
       ul.append(li);
     }
 
     $('pdExport').onclick = () => {
-      const items = sortedLoaded.map((k) => {
-        const r = partsMap.get(k);
-        return { kind: r.mode, title: r.title, language: r.language, source: r.source };
-      });
+      const items = stitched3d && loadedCount >= total
+        ? [{
+            kind: '3d',
+            title: extractTitle('3d', sortedLoaded.map((k) => partsMap.get(k).source).join('\n'), partsMap.get(1)?.title || '3D Model'),
+            language: partsMap.get(1)?.language || 'en',
+            source: sortedLoaded.map((k) => partsMap.get(k).source).join('\n'),
+          }]
+        : sortedLoaded.map((k) => {
+            const r = partsMap.get(k);
+            return { kind: r.mode, title: r.title, language: r.language, source: r.source };
+          });
       const bundle = { format: 'pencil-bundle-v1', lessonId, language: items[0]?.language || 'en', items };
       const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
@@ -427,6 +481,7 @@
 
   async function mountPayload(payload, { captions = 'on', voice = true, seekLessonPos = 0 } = {}) {
     $('boot').classList.add('show');
+    $('partWait').classList.remove('show');
     $('loader').classList.remove('show');
     $('notice').classList.remove('show');
     try {
@@ -583,11 +638,35 @@
         partsMap.set(index, record);
 
         const sortedKeys = [...partsMap.keys()].sort((a, b) => a - b);
+        const all3d = sortedKeys.every((k) => partsMap.get(k).mode === '3d');
+        const allPresent = total > 0 && Array.from({ length: total }, (_, i) => i + 1).every((k) => partsMap.has(k));
+
+        // Long-3D multi-part stitching: collect chunks 1..N in IndexedDB and join in order before compiling model.js!
+        if (all3d && total > 1) {
+          const partsWithSteps = sortedKeys.filter((k) => /api\.steps\s*\(/.test(partsMap.get(k).source)).length;
+          const isIndependent3dChapters = allPresent && partsWithSteps === total;
+          if (!allPresent) {
+            activeChained = { lessonId, total, partsMap, stitched3d: true };
+            renderPartDrawer(null, index);
+            const firstTitle = extractTitle('3d', partsMap.get(1)?.source || source, '');
+            showPartWait(total, partsMap, firstTitle);
+            return;
+          }
+          if (!isIndependent3dChapters) {
+            const combinedSource = Array.from({ length: total }, (_, i) => partsMap.get(i + 1).source).join('\n');
+            const combinedTitle = extractTitle('3d', combinedSource, partsMap.get(1)?.title || title || '3D Model');
+            activeChained = { lessonId, total, partsMap, stitched3d: true };
+            const mounted = await mountPayload({ kind: '3d', title: combinedTitle, language: lang, source: combinedSource }, { captions, voice });
+            if (mounted) renderPartDrawer(mounted, index);
+            return;
+          }
+        }
+
         const payload = sortedKeys.map((k) => {
           const r = partsMap.get(k);
           return { kind: r.mode, title: r.title, language: r.language, source: r.source };
         });
-        activeChained = { lessonId, total, partsMap };
+        activeChained = { lessonId, total, partsMap, stitched3d: false };
         const seekPos = sortedKeys.indexOf(index);
         const mounted = await mountPayload(payload, { captions, voice, seekLessonPos: Math.max(0, seekPos) });
         if (mounted) renderPartDrawer(mounted, index);

@@ -115,6 +115,29 @@ def split_2d_lesson_into_chunks(xml: str, title: str, part_defs: dict[str, str],
     return chunks
 
 
+def split_3d_model_into_chunks(src: str, title: str, max_bytes: int) -> list[dict]:
+    """Split a long 3D model.js cleanly along newline/statement boundaries without dropping a single line."""
+    lines = src.splitlines()
+    if len(lines) <= 1:
+        return [{"kind": "3d", "title": title, "source": src}]
+    chunks = []
+    cur = []
+    idx = 1
+    for ln in lines:
+        cand = "\n".join(cur + [ln])
+        _, comp_len = deflate_raw_b64url(cand)
+        if cur and comp_len > max_bytes:
+            chunks.append({"kind": "3d", "title": f"{title} (Part {idx})", "source": "\n".join(cur)})
+            idx += 1
+            cur = [ln]
+        else:
+            cur.append(ln)
+    if cur:
+        t = f"{title} (Part {idx})" if chunks else title
+        chunks.append({"kind": "3d", "title": t, "source": "\n".join(cur)})
+    return chunks
+
+
 def encode_items(
     items: list[dict],
     *,
@@ -137,8 +160,8 @@ def encode_items(
             if mode == "3d" and items[0].get("title") and not re.search(r'^//\s*TITLE:', src, re.M):
                 src = f"// TITLE: {items[0]['title']}\n" + src
             b64, comp_len = deflate_raw_b64url(src)
-            if comp_len <= max_bytes:
-                url = f"{base}#v1.{mode}.{lang}.{opts}.{b64}"
+            url = f"{base}#v1.{mode}.{lang}.{opts}.{b64}"
+            if comp_len <= max_bytes and len(url) <= 4500:
                 return {
                     "chained": False,
                     "lessonId": None,
@@ -149,8 +172,8 @@ def encode_items(
         else:
             bundle_json = json.dumps(items, ensure_ascii=False, separators=(",", ":"))
             b64, comp_len = deflate_raw_b64url(bundle_json)
-            if comp_len <= max_bytes:
-                url = f"{base}#v1.bundle.{lang}.{opts}.{b64}"
+            url = f"{base}#v1.bundle.{lang}.{opts}.{b64}"
+            if comp_len <= max_bytes and len(url) <= 4500:
                 return {
                     "chained": False,
                     "lessonId": None,
@@ -159,7 +182,7 @@ def encode_items(
                     "links": [{"index": 1, "total": 1, "title": items[0]["title"], "url": url, "compressedBytes": comp_len, "urlLength": len(url)}],
                 }
 
-    # Unlimited Multi-Chapter Chained Mode: split cleanly at chapter/scene boundaries!
+    # Unlimited Multi-Chapter Chained Mode: split cleanly at chapter/scene or 3D statement boundaries!
     part_defs: dict[str, str] = {}
     expanded: list[dict] = []
     for item in items:
@@ -175,7 +198,11 @@ def encode_items(
             src = item["source"]
             if item.get("title") and not re.search(r'^//\s*TITLE:', src, re.M):
                 src = f"// TITLE: {item['title']}\n" + src
-            expanded.append({**item, "source": src})
+            _, comp_len = deflate_raw_b64url(src)
+            if comp_len <= max_bytes:
+                expanded.append({**item, "source": src})
+            else:
+                expanded.extend(split_3d_model_into_chunks(src, item["title"], max_bytes))
 
     seed = "|".join(f"{x['title']}:{len(x['source'])}" for x in expanded)
     lesson_id = hashlib.sha256(seed.encode("utf-8")).hexdigest()[:8]

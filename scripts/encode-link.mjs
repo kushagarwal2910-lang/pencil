@@ -96,6 +96,29 @@ function split2dIntoChunks(xml, title, partDefs, maxBytes) {
   return chunks;
 }
 
+function split3dIntoChunks(src, title, maxBytes) {
+  const lines = String(src || '').split(/\r?\n/);
+  if (lines.length <= 1) return [{ kind: '3d', title, source: src }];
+  const chunks = [];
+  let cur = [];
+  let idx = 1;
+  for (const ln of lines) {
+    const cand = [...cur, ln].join('\n');
+    const { bytes } = deflateRawB64Url(cand);
+    if (cur.length && bytes > maxBytes) {
+      chunks.push({ kind: '3d', title: `${title} (Part ${idx})`, source: cur.join('\n') });
+      idx++;
+      cur = [ln];
+    } else {
+      cur.push(ln);
+    }
+  }
+  if (cur.length) {
+    chunks.push({ kind: '3d', title: chunks.length ? `${title} (Part ${idx})` : title, source: cur.join('\n') });
+  }
+  return chunks;
+}
+
 export function encodeItems(items, {
   language = 'en',
   captions = 'on',
@@ -116,8 +139,8 @@ export function encodeItems(items, {
         src = `// TITLE: ${items[0].title}\n${src}`;
       }
       const { b64, bytes } = deflateRawB64Url(src);
-      if (bytes <= maxBytes) {
-        const url = `${base}#v1.${mode}.${lang}.${opts}.${b64}`;
+      const url = `${base}#v1.${mode}.${lang}.${opts}.${b64}`;
+      if (bytes <= maxBytes && url.length <= 4500) {
         return {
           chained: false,
           lessonId: null,
@@ -129,8 +152,8 @@ export function encodeItems(items, {
     } else {
       const bundleJson = JSON.stringify(items);
       const { b64, bytes } = deflateRawB64Url(bundleJson);
-      if (bytes <= maxBytes) {
-        const url = `${base}#v1.bundle.${lang}.${opts}.${b64}`;
+      const url = `${base}#v1.bundle.${lang}.${opts}.${b64}`;
+      if (bytes <= maxBytes && url.length <= 4500) {
         return {
           chained: false,
           lessonId: null,
@@ -142,7 +165,7 @@ export function encodeItems(items, {
     }
   }
 
-  // Unlimited Multi-Chapter Chained Mode.
+  // Unlimited Multi-Chapter Chained Mode (2D scene split + 3D statement/newline split).
   const partDefs = new Map();
   const expanded = [];
   for (const item of items) {
@@ -155,7 +178,9 @@ export function encodeItems(items, {
     } else {
       let src = item.source;
       if (item.title && !/^\/\/\s*TITLE:/m.test(src)) src = `// TITLE: ${item.title}\n${src}`;
-      expanded.push({ ...item, source: src });
+      const { bytes } = deflateRawB64Url(src);
+      if (bytes <= maxBytes) expanded.push({ ...item, source: src });
+      else expanded.push(...split3dIntoChunks(src, item.title, maxBytes));
     }
   }
 

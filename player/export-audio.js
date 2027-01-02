@@ -11,6 +11,7 @@
 const AUDIO_SAMPLE_RATE = 48000;
 const AUDIO_SENTENCE_PAUSE = 0.2;
 const AUDIO_SCENE_PAUSE = 0.55;
+export const DEFAULT_TTS_PROXY = 'https://pencil-tts-proxy.kush-pencil.workers.dev';
 
 const PIPER_VOICE_MAP = {
   en: 'en_US-hfc_female-medium',
@@ -84,18 +85,29 @@ function __pickPiperVoice(language, overrideVoice) {
   return PIPER_VOICE_MAP[base] || PIPER_VOICE_MAP.en;
 }
 
-function __getConfiguredProxy(explicitUrl) {
-  if (explicitUrl) return explicitUrl;
-  if (typeof globalThis !== 'undefined' && globalThis.__PENCIL_TTS_PROXY__) return globalThis.__PENCIL_TTS_PROXY__;
+function __normProxySetting(val) {
+  const s = String(val || '').trim();
+  if (!s) return null;
+  if (/^(off|none|false|0)$/i.test(s)) return '';
+  return /^https?:\/\//i.test(s) ? s : null;
+}
+
+export function getConfiguredTtsProxy(explicitUrl) {
+  const e = __normProxySetting(explicitUrl);
+  if (e !== null) return e;
+  if (typeof globalThis !== 'undefined') {
+    const g = __normProxySetting(globalThis.__PENCIL_TTS_PROXY__);
+    if (g !== null) return g;
+  }
   try {
-    const qp = new URLSearchParams(location.search).get('ttsProxy');
-    if (qp) return qp;
+    const qp = __normProxySetting(new URLSearchParams(location.search).get('ttsProxy'));
+    if (qp !== null) return qp;
   } catch { /* ignore */ }
   try {
-    return window.localStorage?.getItem('pencil-tts-proxy') || '';
-  } catch {
-    return '';
-  }
+    const ls = __normProxySetting(window.localStorage?.getItem('pencil-tts-proxy'));
+    if (ls !== null) return ls;
+  } catch { /* ignore */ }
+  return DEFAULT_TTS_PROXY;
 }
 
 async function __writeOpfsPiperFile(filename, blob) {
@@ -168,32 +180,42 @@ export async function synthesizeSentenceAudio(text, language = 'en', options = {
   const voiceKey = `${lang}|${options.piperVoice || 'auto'}|${cleanText}`;
   if (__sentenceAudioCache.has(voiceKey)) return __sentenceAudioCache.get(voiceKey);
 
-  // Tier C — Optional zero-cost Cloudflare Edge-TTS Worker proxy (<300ms, 100+ studio voices).
-  const proxyUrl = __getConfiguredProxy(options.ttsProxyUrl);
+  // Tier C — Zero-cost Cloudflare Edge-TTS Worker proxy (<500ms studio voices in 100+ languages).
+  const proxyUrl = getConfiguredTtsProxy(options.ttsProxyUrl);
   if (proxyUrl) {
     try {
       __audioCheckAbort(options.signal);
-      const res = await fetch(proxyUrl, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ text: cleanText, language: lang, voice: options.edgeVoice || '' }),
-        signal: options.signal,
-      });
-      if (res.ok) {
-        const mime = res.headers.get('content-type') || 'audio/mpeg';
-        const arrBuf = await res.arrayBuffer();
-        if (arrBuf.byteLength > 200) {
-          const durationMs = await __probeDurationMs(arrBuf, Math.max(1200, cleanText.split(/\s+/).length * 420));
-          const clip = { type: mime.split(';')[0], data: __audioBytesToB64(new Uint8Array(arrBuf)), durationMs, source: 'edge-worker' };
-          __sentenceAudioCache.set(voiceKey, clip);
-          return clip;
+      const ctrl = new AbortController();
+      const onOuterAbort = () => ctrl.abort();
+      options.signal?.addEventListener?.('abort', onOuterAbort, { once: true });
+      const timer = setTimeout(() => ctrl.abort(), options.proxyTimeoutMs || 8000);
+      try {
+        const res = await fetch(proxyUrl, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ text: cleanText, language: lang, voice: options.edgeVoice || '' }),
+          signal: ctrl.signal,
+        });
+        if (res.ok) {
+          const mime = res.headers.get('content-type') || 'audio/mpeg';
+          const arrBuf = await res.arrayBuffer();
+          if (arrBuf.byteLength > 200) {
+            const durationMs = await __probeDurationMs(arrBuf, Math.max(1200, cleanText.split(/\s+/).length * 420));
+            const clip = { type: mime.split(';')[0], data: __audioBytesToB64(new Uint8Array(arrBuf)), durationMs, source: 'edge-worker' };
+            __sentenceAudioCache.set(voiceKey, clip);
+            return clip;
+          }
         }
+      } finally {
+        clearTimeout(timer);
+        options.signal?.removeEventListener?.('abort', onOuterAbort);
       }
     } catch (err) {
-      if (err?.name === 'AbortError') throw err;
+      if (options.signal?.aborted) throw err;
       /* fall through cleanly to Tier B Piper WASM */
     }
   }
+  if (options.proxyOnly) return null;
 
   // Tier B — 100% Client-Side Offline Neural TTS (Piper VITS ONNX/WASM, serialized via mutex).
   const runPiper = async () => {

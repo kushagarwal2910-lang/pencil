@@ -60,7 +60,7 @@ import { compileDrawing, withParts } from './kits/2d/kit.ts';
 import { cleanScene, refusal, runnable } from './kits/3d/brief3d.ts';
 import { mountSketchpad } from './player/sketchpad.js';
 import { createVoiceEngine } from './player/voice-engine.js';
-import { ensureVoiceAudio, exportLessonAudio, synthesizeSentenceAudio } from './player/export-audio.js';
+import { ensureVoiceAudio, exportLessonAudio, getConfiguredTtsProxy, synthesizeSentenceAudio } from './player/export-audio.js';
 import { exportLessonToMp4 } from './player/export-mp4.js';
 import { enhanceSketchpad } from './player/enhancements.js';
 
@@ -275,8 +275,10 @@ async function mount(host, payload, options = {}) {
   window.__pencilExportAudio = exportLessonAudio;
   window.__pencilEnsureVoiceAudio = ensureVoiceAudio;
   window.__pencilSynthesizeSentence = synthesizeSentenceAudio;
+  window.__pencilGetTtsProxy = getConfiguredTtsProxy;
   const lessons = await compilePayload(payload);
   for (const l of lessons) pad.load(l);
+  if (options.sound !== false) voice.prefetchFirst?.(pad);
   ext = enhanceSketchpad(pad, host, {
     captions: options.captions,
     voiceEngine: voice,
@@ -302,7 +304,7 @@ async function mountFromElement(hostOrSel, srcOrSel, options = {}) {
   return mount(host, payload, { ...options, captions });
 }
 
-window.PencilRuntime = { version: '2.2.0', mount, mountFromElement, compilePayload, parseXmlLesson, buildModelPageInBrowser, exportMp4: exportLessonToMp4, exportAudio: exportLessonAudio, ensureVoiceAudio, synthesizeSentenceAudio };
+window.PencilRuntime = { version: '2.3.0', mount, mountFromElement, compilePayload, parseXmlLesson, buildModelPageInBrowser, exportMp4: exportLessonToMp4, exportAudio: exportLessonAudio, ensureVoiceAudio, synthesizeSentenceAudio, getConfiguredTtsProxy };
 `;
 
   // Prepend mediabunny vendor global cleanly via banner so export-mp4.js finds it.
