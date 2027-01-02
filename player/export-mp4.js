@@ -287,6 +287,14 @@ export async function exportLessonToMp4(pad, config = {}, onProgress = () => {})
   const mb = globalThis.__PencilMediabunny;
 
   onProgress({ sceneIndex: 0, totalScenes: 1, percent: 2, label: 'Preparing timeline…' });
+  if (includeVoice && !pad.hasRecordedAudio?.() && typeof globalThis.__pencilEnsureVoiceAudio === 'function') {
+    await globalThis.__pencilEnsureVoiceAudio(pad, {
+      signal,
+      piperUrl: config.piperUrl,
+      piperVoice: config.piperVoice,
+      onProgress: (p) => onProgress({ sceneIndex: 0, totalScenes: 1, percent: Math.min(25, Math.round((p.percent || 5) * 0.5)), label: p.label }),
+    }).catch((err) => { if (err?.name === 'AbortError') throw err; });
+  }
   const timeline = await buildTimeline(pad, { includeVoice, fps, signal });
   const totalScenes = timeline.parts.length;
   const svgCss = getSvgInlineCss();

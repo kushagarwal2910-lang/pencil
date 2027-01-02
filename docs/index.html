@@ -67,6 +67,7 @@
 (function () {
   const $ = (id) => document.getElementById(id);
   let lastSource = '';
+  let activePad = null;
 
   const toB64Url = (bytes) => {
     let bin = '';
@@ -122,7 +123,9 @@
       lastSource = clean;
       $('loader').style.display = 'none';
       $('shareBar').style.display = 'flex';
-      await rt.mount($('pad'), clean, { captions: 'on' });
+      activePad?.remove?.();
+      const mounted = await rt.mount($('pad'), clean, { captions: 'on' });
+      activePad = mounted.pad;
     } catch (e) {
       $('loader').style.display = 'grid';
       $('shareBar').style.display = 'none';
@@ -142,7 +145,8 @@
   $('makeLink').onclick = () => copyShareLink($('src').value.trim());
   $('copyLink').onclick = () => copyShareLink(lastSource);
   $('openNew').onclick = () => {
-    window.pad?.remove?.();
+    activePad?.remove?.();
+    activePad = null;
     $('shareBar').style.display = 'none';
     $('loader').style.display = 'grid';
     $('src').value = lastSource;
@@ -156,8 +160,13 @@
   });
 
   const loadFromHash = () => {
+    if (location.hash.startsWith('#v1.') || location.hash === '#paste') {
+      location.replace('./play/' + location.hash);
+      return;
+    }
     if (!location.hash.startsWith('#z=')) return;
-    window.pad?.remove?.();
+    activePad?.remove?.();
+    activePad = null;
     decompressText(location.hash.slice(3))
       .then((t) => { $('src').value = t; launch(t); })
       .catch((e) => { $('err').textContent = 'Could not decode #z= link: ' + e.message; });

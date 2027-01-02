@@ -10,7 +10,10 @@ const HELP = `node scripts/sketchpad.mjs read <file or link> ... [--question "..
 node scripts/sketchpad.mjs make <lesson.xml or model.js> ... --out lesson.html [--title "..."] [--language en]
     [--tts auto|neural|browser|none] [--tts-voice ...] [--tts-bitrate 24k] [--captions on|off]
     [--export-mp4 out.mp4] [--aspect 16:9|9:16] [--fps 30]
-    Draws what you wrote, runs Timing-Sync QA, embeds pre-baked neural voice (default auto), and writes lesson.html.
+    Draws what you wrote, runs Timing-Sync QA, embeds pre-baked neural voice (default auto), writes lesson.html, and prints a shareable GitHub Pages #v1 link.
+
+node scripts/sketchpad.mjs link <lesson.xml or model.js> ... [--title "..."] [--language en] [--captions on|off] [--voice on|off] [--bundle-out out.pencil]
+    Encodes 2D/3D lesson(s) into 1-tap GitHub Pages #v1 instant-player link(s) (auto-splits long multi-chapter lessons).
 
 node scripts/sketchpad.mjs plan <file, link, folder or YouTube> ... --project <dir> [--notes brief.md] [--language en] [--chapter-minutes 8]
     Ingests arbitrarily long videos/docs into resumable chapters.json + visual_bible.json + project_manifest.json.
@@ -55,6 +58,13 @@ const { values: opt, positionals: [what, ...rest] } = parseArgs({
     input: { type: 'string' },
     'chapter-minutes': { type: 'string' },
     'max-chars': { type: 'string' },
+    'base-url': { type: 'string' },
+    'max-bytes': { type: 'string' },
+    'bundle-out': { type: 'string' },
+    voice: { type: 'string' },
+    'skip-qa': { type: 'boolean' },
+    'force-chained': { type: 'boolean' },
+    json: { type: 'boolean' },
     next: { type: 'boolean' },
     help: { type: 'boolean' },
   },
@@ -62,10 +72,45 @@ const { values: opt, positionals: [what, ...rest] } = parseArgs({
 
 const isLink = (s) => /^https?:\/\//i.test(s);
 const fail = (text) => { console.error(text); process.exit(1); };
-const VALID = ['read', 'make', 'ask', 'plan', 'build-chapter', 'status', 'stitch'];
-if (opt.help || !VALID.includes(what) || (['read', 'make', 'ask', 'plan'].includes(what) && !rest.length && !opt.notes)) {
+const VALID = ['read', 'make', 'link', 'ask', 'plan', 'build-chapter', 'status', 'stitch'];
+if (opt.help || !VALID.includes(what) || (['read', 'make', 'link', 'ask', 'plan'].includes(what) && !rest.length && !opt.notes)) {
   console.log(HELP);
   process.exit(opt.help ? 0 : 1);
+}
+
+if (what === 'link') {
+  for (const f of rest) if (!existsSync(f)) fail(`There is no file ${resolve(f)}`);
+  const { encodeFilesToLinks } = await import('./encode-link.mjs');
+  const res = encodeFilesToLinks(rest, {
+    title: opt.title ?? '',
+    language: opt.language ?? 'en',
+    captions: opt.captions ?? 'on',
+    voice: opt.voice ?? (opt.tts === 'none' ? 'off' : 'on'),
+    baseUrl: opt['base-url'],
+    maxBytes: opt['max-bytes'] ? Number(opt['max-bytes']) : undefined,
+    bundleOut: opt['bundle-out'] ?? '',
+    forceChained: Boolean(opt['force-chained']),
+    skipQa: Boolean(opt['skip-qa']),
+  });
+  if (opt.json) {
+    console.log(JSON.stringify(res, null, 2));
+  } else {
+    for (const r of res.qaReports) {
+      console.log(`Static QA (${r.file}, ${r.kind}): ${r.pass ? 'PASS' : 'FAIL'} — ${r.errors.length} error(s), ${r.warnings.length} warning(s)`);
+      for (const e of r.errors) console.log(`  ERROR ${e.scene ? `[scene ${e.scene}] ` : ''}[${e.code}] ${e.message}`);
+      for (const w of r.warnings) console.log(`  WARN  ${w.scene ? `[scene ${w.scene}] ` : ''}[${w.code}] ${w.message}`);
+    }
+    if (!res.chained) {
+      const lk = res.links[0];
+      console.log(`\nSHARE LINK (${lk.compressedBytes} B compressed, ${lk.urlLength} chars):`);
+      console.log(`[▶ Open Interactive Pencil Lesson](${lk.url})`);
+    } else {
+      console.log(`\nCHAINED LESSON LINKS (${res.links.length} chapters, lessonId=${res.lessonId}):`);
+      for (const lk of res.links) console.log(`- [▶ Chapter ${lk.index}/${lk.total}: ${lk.title}](${lk.url})  (${lk.compressedBytes} B)`);
+    }
+    if (res.bundlePath) console.log(`BUNDLE: ${res.bundlePath}`);
+  }
+  process.exit(res.qaPass || opt['skip-qa'] ? 0 : 1);
 }
 
 if (what === 'plan') {
@@ -278,6 +323,22 @@ if (what === 'make') {
     offlineTts: opt['offline-tts'] === 'piper' ? 'piper' : 'none',
   }));
   console.log(`\nPAGE: ${out}${broken ? `   (${broken} part(s) are missing from it)` : ''}`);
+  try {
+    const { encodeFilesToLinks } = await import('./encode-link.mjs');
+    const share = encodeFilesToLinks(rest, {
+      title: opt.title ?? '',
+      language: opt.language ?? 'en',
+      captions: opt.captions ?? 'on',
+      voice: ttsMode === 'none' ? 'off' : 'on',
+      skipQa: true,
+    });
+    if (!share.chained) {
+      console.log(`SHARE: [▶ Open Interactive Pencil Lesson](${share.links[0].url})`);
+    } else {
+      console.log(`SHARE (${share.links.length} chapters, lessonId=${share.lessonId}):`);
+      for (const lk of share.links) console.log(`  - [▶ Chapter ${lk.index}/${lk.total}: ${lk.title}](${lk.url})`);
+    }
+  } catch { /* non-fatal */ }
 
   if (opt['export-mp4']) {
     const { exportHtmlToMp4 } = await import('./cli-export-mp4.mjs');

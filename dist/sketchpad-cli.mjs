@@ -15,654 +15,13 @@ var __export = (target, all) => {
     __defProp(target, name, { get: all[name], enumerable: true });
 };
 
-// src/sources.ts
-var sources_exports = {};
-__export(sources_exports, {
-  CannotRead: () => CannotRead,
-  choose: () => choose,
-  readSource: () => readSource
-});
-import { lookup } from "node:dns";
-import { createRequire } from "node:module";
-import { readFileSync } from "node:fs";
-import * as http from "node:http";
-import * as https from "node:https";
-import { BlockList, isIP } from "node:net";
-import { dirname, join } from "node:path";
-import { pathToFileURL } from "node:url";
-import { brotliDecompressSync, gunzipSync, inflateRawSync, inflateSync } from "node:zlib";
-async function readSource(source, options) {
-  if ("text" in source) return { name: source.name ?? "pasted text", kind: "text", parts: cut(source.text), pictures: [] };
-  if ("url" in source) {
-    if (/(?:youtube\.com|youtu\.be)/i.test(source.url)) {
-      try {
-        const { ingestYoutube: ingestYoutube2, formatTimestamp: formatTimestamp2 } = await Promise.resolve().then(() => (init_ingest(), ingest_exports));
-        const yt = await ingestYoutube2(source.url);
-        return {
-          name: yt.title,
-          kind: "text",
-          parts: yt.segments.map((s, i) => ({ n: i + 1, where: formatTimestamp2(s.startMs), text: s.text })),
-          pictures: []
-        };
-      } catch (err) {
-        throw new CannotRead(err instanceof Error ? err.message : String(err));
-      }
-    }
-    const got = await fetchLink(source.url, options);
-    return readFile(got.name, got.data, options, got.type);
-  }
-  return readFile(source.name, source.data, options);
-}
-async function readFile(name, data, options, type = "") {
-  if (!data.length) throw new CannotRead(`${name} is empty.`);
-  if (data.length > MOST) throw new CannotRead(`${name} is over 40 MB. Send a smaller file, or only the pages you need.`);
-  const start = data.subarray(0, 16), text = start.toString("latin1"), ext = /\.(\w+)$/.exec(name.toLowerCase())?.[1] ?? "";
-  if (data.subarray(0, 1024).includes("%PDF-")) return readPdf(name, data, options);
-  if (text.startsWith("PK")) return readOffice(name, data, options);
-  if (text.startsWith("\xD0\xCF\xE0")) throw new CannotRead(`${name} is in an old Office format. Save it as .pptx, .docx or .pdf and send that.`);
-  if (/ftyp(hei|hev|mif1|msf1)/.test(text)) throw new CannotRead(`${name} is a HEIC photo. Save or send it as JPEG.`);
-  if (text.startsWith("\xFF\xD8") || text.startsWith("\x89PNG") || text.startsWith("GIF8") || text.startsWith("BM") || text.startsWith("RIFF") && text.includes("WEBP") || /ftypavif/.test(text)) return { name, kind: "picture", parts: [], pictures: [await steady(data, name, options)] };
-  if (/ftyp|^ID3|^OggS|^RIFF|^\x1aE\xdf\xa3|^\xff[\xfb\xf3\xf2]/.test(text) || /^(mp3|mp4|mov|m4a|wav|webm|avi|mkv)$/.test(ext)) throw new CannotRead(`${name} is sound or video, which cannot be read. Send its transcript as text.`);
-  const words2 = decode(data, type);
-  if (words2 === void 0) throw new CannotRead(`${name} is not a kind of file that can be read. Send a PDF, a picture, PowerPoint, Word, Excel or text.`);
-  if (/^\s*(<\?xml[^>]*>\s*)?<svg[\s>]/i.test(words2)) return { name, kind: "picture", parts: [], pictures: [await steady(data, name, options, "image/svg+xml")] };
-  if (/html/.test(type) || /^(html?|xhtml)$/.test(ext) || /^\s*<(!doctype html|html)/i.test(words2)) {
-    const page = readHtml(words2);
-    if (page.text.length < 200) throw new CannotRead(`${name} shows almost no text without signing in or running its scripts. Copy the part you need and paste it, or send a screenshot.`);
-    return { name: page.title || name, kind: "web page", parts: cut(page.text), pictures: [] };
-  }
-  return { name, kind: "text", parts: cut(words2), pictures: [] };
-}
-async function steady(data, where2, { page }, type = "") {
-  try {
-    const out = await page("<!doctype html><body></body>", { width: 400, height: 300 }, ({ run }) => run(`(async () => {
-      const img = new Image(); img.src = 'data:${type || "image/*"};base64,${data.toString("base64")}'; await img.decode();
-      const w = img.naturalWidth || 1200, h = img.naturalHeight || 900, k = Math.min(1, ${LONGEST_SIDE} / Math.max(w, h)), c = document.createElement('canvas');
-      c.width = Math.max(1, Math.round(w * k)); c.height = Math.max(1, Math.round(h * k)); const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(img, 0, 0, c.width, c.height);
-      return c.toDataURL('image/jpeg', 0.85).split(',')[1]; })()`, 3e4));
-    return { type: "image/jpeg", data: Buffer.from(out, "base64"), where: where2 };
-  } catch {
-    throw new CannotRead(`${where2} could not be opened as a picture. It may be damaged.`);
-  }
-}
-async function readPdf(name, data, options) {
-  const folder = pdfFolder(), pdf = await pdfReader(folder);
-  const at = (p) => `${join(folder, p).replace(/\\/g, "/")}/`;
-  let doc;
-  try {
-    doc = await pdf.getDocument({ data: new Uint8Array(data), cMapUrl: at("cmaps"), cMapPacked: true, standardFontDataUrl: at("standard_fonts"), useSystemFonts: false, disableFontFace: true, isEvalSupported: false, verbosity: 0 }).promise;
-  } catch (err) {
-    throw new CannotRead(err?.name === "PasswordException" ? `${name} is locked with a password. Send a copy without one.` : `${name} could not be opened. It may be damaged.`);
-  }
-  const parts = [];
-  for (let n3 = 1; n3 <= doc.numPages; n3++) {
-    options.signal?.throwIfAborted();
-    const page = await doc.getPage(n3), items = (await page.getTextContent()).items;
-    parts.push({ where: `page ${n3}`, n: n3, text: items.map((i) => i.str + (i.hasEOL ? "\n" : "")).join("").replace(/[ \t]+/g, " ").replace(/\n{3,}/g, "\n\n").trim() });
-    page.cleanup();
-  }
-  await doc.loadingTask.destroy();
-  return { name, kind: "pdf", parts, pictures: [], photograph: (pages) => photographPdf(name, data, pages, folder, options) };
-}
-async function photographPdf(name, data, pages, folder, { page }) {
-  if (!pages.length) return [];
-  const code = (f) => readFileSync(join(folder, "legacy/build", f)).toString("base64");
-  const shots = await page("<!doctype html><body></body>", { width: 400, height: 300 }, async ({ run }) => {
-    await run(`(async () => { globalThis.pdfjsWorker = await import('data:text/javascript;base64,${code("pdf.worker.min.mjs")}'); globalThis.pdf = await import('data:text/javascript;base64,${code("pdf.min.mjs")}'); return 1; })()`, 3e4);
-    await run(`(async () => { const raw = atob('${data.toString("base64")}'), bytes = Uint8Array.from(raw, (c) => c.charCodeAt(0)); globalThis.doc = await pdf.getDocument({ data: bytes, verbosity: 0, isEvalSupported: false }).promise; return 1; })()`, 6e4);
-    const out = [];
-    for (const n3 of pages) out.push(await run(`(async () => { const p = await doc.getPage(${n3}), one = p.getViewport({ scale: 1 }), v = p.getViewport({ scale: Math.min(3, ${LONGEST_SIDE} / Math.max(one.width, one.height)) }), c = document.createElement('canvas'); c.width = Math.round(v.width); c.height = Math.round(v.height); await p.render({ canvas: c, canvasContext: c.getContext('2d'), viewport: v }).promise; return c.toDataURL('image/jpeg', 0.85).split(',')[1]; })()`, 3e4));
-    return out;
-  });
-  return shots.map((s, i) => ({ type: "image/jpeg", data: Buffer.from(s, "base64"), where: `${name}, page ${pages[i]}` }));
-}
-function unzip(data) {
-  let end = data.length - 22;
-  while (end >= 0 && data.readUInt32LE(end) !== 101010256) end--;
-  if (end < 0) throw new CannotRead("The file is damaged.");
-  const entries = /* @__PURE__ */ new Map();
-  let left = 300 * 1024 * 1024;
-  for (let k = data.readUInt16LE(end + 10), p = data.readUInt32LE(end + 16); k > 0 && data.readUInt32LE(p) === 33639248; k--) {
-    const n3 = data.readUInt16LE(p + 28);
-    entries.set(data.toString("utf8", p + 46, p + 46 + n3), { method: data.readUInt16LE(p + 10), size: data.readUInt32LE(p + 20), at: data.readUInt32LE(p + 42) });
-    p += 46 + n3 + data.readUInt16LE(p + 30) + data.readUInt16LE(p + 32);
-  }
-  return {
-    names: [...entries.keys()],
-    read(name) {
-      const e = entries.get(name.replace(/^\//, ""));
-      if (!e) return void 0;
-      const from = e.at + 30 + data.readUInt16LE(e.at + 26) + data.readUInt16LE(e.at + 28), raw = data.subarray(from, from + e.size);
-      const out = e.method === 0 ? raw : inflateRawSync(raw, { maxOutputLength: Math.max(1, left) });
-      left -= out.length;
-      return out;
-    }
-  };
-}
-function paragraphs(xml) {
-  const line = (p) => plain([...p.matchAll(/<(?:a|w|m):t(?:\s[^>]*)?>([^<]*)<|<(?:a:br|w:br|w:tab)\b/g)].map((m) => m[1] ?? " ").join("")).replace(/\s+/g, " ").trim();
-  const rows = xml.replace(/<(a|w):tr[\s>][\s\S]*?<\/\1:tr>/g, (row, ns) => `<${ns}:p><${ns}:t>${[...row.matchAll(new RegExp(`<${ns}:tc[\\s>][\\s\\S]*?</${ns}:tc>`, "g"))].map((c) => line(c[0]).replace(/&/g, "&amp;").replace(/</g, "&lt;")).join(" | ")}</${ns}:t></${ns}:p>`);
-  return [...rows.matchAll(/<(a|w):p(?:\s[^>]*)?>[\s\S]*?<\/\1:p>/g)].map((m) => line(m[0])).filter(Boolean).join("\n");
-}
-function links(zip, part) {
-  const cutAt = part.lastIndexOf("/"), folder = part.slice(0, cutAt), rels = zip.read(`${folder}/_rels/${part.slice(cutAt + 1)}.rels`)?.toString("utf8") ?? "", out = /* @__PURE__ */ new Map();
-  for (const [tag] of rels.matchAll(/<Relationship\b[^>]*>/g)) {
-    const get = (k) => new RegExp(`\\b${k}="([^"]*)"`).exec(tag)?.[1] ?? "", target = plain(get("Target"));
-    if (get("TargetMode") === "External") continue;
-    const way = target.startsWith("/") ? [] : folder.split("/");
-    for (const step of target.split("/")) if (step === "..") way.pop();
-    else if (step && step !== ".") way.push(step);
-    out.set(get("Id"), { kind: get("Type").split("/").pop() ?? "", to: way.join("/") });
-  }
-  return out;
-}
-function chart(xml) {
-  const points = (s, tag) => [...(new RegExp(`<c:${tag}>[\\s\\S]*?</c:${tag}>`).exec(s)?.[0] ?? "").matchAll(/<c:v>([^<]*)<\/c:v>/g)].map((m) => plain(m[1]));
-  const series = [...xml.matchAll(/<c:ser>[\s\S]*?<\/c:ser>/g)].map(([s]) => {
-    const names = points(s, "cat").length ? points(s, "cat") : points(s, "xVal"), values = points(s, "val").length ? points(s, "val") : points(s, "yVal");
-    return `${points(s, "tx")[0] ?? "values"}: ${values.map((v, i) => names[i] ? `${names[i]} = ${v}` : v).join(", ")}`;
-  });
-  return series.length ? `[${/<c:(bar|line|pie|area|scatter|doughnut)Chart\b/.exec(xml)?.[1] ?? ""} chart] ${series.join("; ")}` : "";
-}
-async function readOffice(name, data, options) {
-  let zip;
-  try {
-    zip = unzip(data);
-  } catch {
-    throw new CannotRead(`${name} could not be opened. It may be damaged or not fully uploaded.`);
-  }
-  const read4 = (p) => zip.read(p)?.toString("utf8") ?? "";
-  const pictures = [];
-  const take = async (path, where2) => {
-    if (pictures.length >= 12 || !/\.(png|jpe?g|gif|webp|bmp)$/i.test(path)) return;
-    const raw = zip.read(path);
-    if (raw && raw.length > 6e3) await steady(raw, where2, options).then((p) => pictures.push(p), () => void 0);
-  };
-  if (zip.names.includes("ppt/presentation.xml")) {
-    const parts = [], deck = links(zip, "ppt/presentation.xml");
-    const slides = [...read4("ppt/presentation.xml").matchAll(/<p:sldId\b[^>]*\br:id="([^"]+)"/g)].map((m) => deck.get(m[1])?.to).filter((p) => Boolean(p));
-    for (const [i, path] of slides.entries()) {
-      const more = [];
-      for (const { kind, to } of links(zip, path).values()) {
-        if (kind === "notesSlide") {
-          const said = paragraphs(read4(to)).replace(/(^|\n)\d+$/, "").trim();
-          if (said) more.push(`Speaker notes: ${said}`);
-        } else if (kind === "chart") more.push(chart(read4(to)));
-        else if (kind === "diagramData") more.push(`[diagram] ${paragraphs(read4(to)).replace(/\n/g, " / ")}`);
-        else if (kind === "image") await take(to, `${name}, slide ${i + 1}`);
-      }
-      parts.push({ where: `slide ${i + 1}`, n: i + 1, text: [paragraphs(read4(path)), ...more].filter(Boolean).join("\n") });
-    }
-    return { name, kind: "slides", parts, pictures };
-  }
-  if (zip.names.includes("word/document.xml")) {
-    const parts = cut(paragraphs(read4("word/document.xml")));
-    for (const { kind, to } of links(zip, "word/document.xml").values()) if (kind === "image") await take(to, name);
-    return { name, kind: "document", parts, pictures };
-  }
-  if (zip.names.includes("xl/workbook.xml")) {
-    const shared = [...read4("xl/sharedStrings.xml").matchAll(/<si>([\s\S]*?)<\/si>/g)].map((m) => plain([...m[1].matchAll(/<t(?:\s[^>]*)?>([^<]*)</g)].map((t) => t[1]).join("")));
-    const book = links(zip, "xl/workbook.xml");
-    const parts = [...read4("xl/workbook.xml").matchAll(/<sheet\b[^>]*>/g)].map(([tag], i) => {
-      const rows = [...read4(book.get(/r:id="([^"]+)"/.exec(tag)?.[1] ?? "")?.to ?? "").matchAll(/<row\b[\s\S]*?<\/row>/g)].slice(0, 400).map(([row]) => [...row.matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)].map((c) => {
-        const v = /<v>([^<]*)<\/v>/.exec(c[2] ?? "")?.[1] ?? /<t[^>]*>([^<]*)</.exec(c[2] ?? "")?.[1] ?? "";
-        return /t="s"/.test(c[1]) ? shared[+v] ?? "" : plain(v);
-      }).join(" | "));
-      return { where: `sheet ${plain(/name="([^"]*)"/.exec(tag)?.[1] ?? String(i + 1))}`, n: i + 1, text: rows.filter((r) => r.replace(/[ |]/g, "")).join("\n") };
-    });
-    return { name, kind: "sheet", parts, pictures };
-  }
-  const chapters = zip.names.filter((n3) => /\.x?html?$/i.test(n3)).sort((a, b) => a.localeCompare(b, "en", { numeric: true }));
-  if (zip.names.includes("META-INF/container.xml") && chapters.length) return { name, kind: "book", parts: cut(chapters.map((c) => readHtml(read4(c)).text).filter(Boolean).join("\n\n")), pictures };
-  throw new CannotRead(`${name} is a zip or an unknown kind of file. Send the files inside it one by one.`);
-}
-function cut(text) {
-  const parts = [];
-  let now = "";
-  for (const p of text.replace(/\r\n?/g, "\n").split(/\n{2,}|\n(?=.{60})/)) {
-    if (now && now.length + p.length > 1800) {
-      parts.push(now);
-      now = "";
-    }
-    for (let rest2 = p; rest2; rest2 = rest2.slice(1800)) {
-      if (rest2.length > 1800) parts.push(rest2.slice(0, 1800));
-      else now += (now ? "\n" : "") + rest2;
-    }
-  }
-  if (now.trim()) parts.push(now);
-  return parts.map((t, i) => ({ where: `part ${i + 1}`, n: i + 1, text: t.trim() }));
-}
-function decode(data, type) {
-  if (data[0] === 255 && data[1] === 254) return new TextDecoder("utf-16le").decode(data);
-  if (data[0] === 254 && data[1] === 255) return new TextDecoder("utf-16be").decode(data);
-  if (data.subarray(0, 4e3).includes(0)) return void 0;
-  const said = /charset=["']?([\w-]+)/i.exec(type)?.[1] ?? /<meta[^>]+charset=["']?([\w-]+)/i.exec(data.toString("latin1", 0, 2e3))?.[1];
-  try {
-    return new TextDecoder(said ?? "utf-8", { fatal: !said }).decode(data);
-  } catch {
-    return new TextDecoder("windows-1252").decode(data);
-  }
-}
-function readHtml(html) {
-  const title = plain(/<title[^>]*>([\s\S]*?)<\/title>/i.exec(html)?.[1] ?? "").replace(/\s+/g, " ").trim().slice(0, 120);
-  const body = html.replace(/<!--[\s\S]*?-->/g, "").replace(/<(script|style|noscript|template|svg|nav|footer|form|aside|button|select)\b[\s\S]*?<\/\1>/gi, " ").replace(/<li\b[^>]*>\s*<a\b[^>]*\bhreflang=[^>]*>[\s\S]*?<\/li>/gi, " ");
-  const words2 = (s) => plain(s.replace(/<img\b[^>]*\balt="([^"]{4,})"[^>]*>/gi, " [picture: $1] ").replace(/<\/(td|th)>/gi, " | ").replace(/<li\b[^>]*>/gi, "\n- ").replace(/<h[1-6]\b[^>]*>/gi, "\n\n## ").replace(/<(br|\/?p|\/?div|\/?tr|\/h[1-6]|\/?section|\/?article|\/?ul|\/?ol|\/?table)\b[^>]*>/gi, "\n").replace(/<[^>]+>/g, "")).replace(/[^\S\n]+/g, " ").replace(/ ?\n ?/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
-  const whole = words2(body), main = [...body.matchAll(/<(article|main)\b[\s\S]*?<\/\1>/gi)].map((m) => words2(m[0])).sort((a, b) => b.length - a.length)[0] ?? "";
-  return { title, text: main.length > whole.length * 0.25 ? main : whole };
-}
-async function fetchLink(link, options, hops = 0) {
-  let url;
-  try {
-    url = new URL(/^\w+:\/\//.test(link) ? link : `https://${link}`);
-  } catch {
-    throw new CannotRead(`${link} is not a link.`);
-  }
-  if (!/^https?:$/.test(url.protocol)) throw new CannotRead(`${link} is not a web link.`);
-  if (/(^|\.)(youtube\.com|youtu\.be|vimeo\.com|tiktok\.com)$/.test(url.hostname)) throw new CannotRead("A video cannot be watched. Paste its transcript, or say what it is about.");
-  const host = url.hostname.replace(/^\[|\]$/g, ""), closed = new CannotRead(`${url.hostname} is a private address, so its page cannot be opened.`);
-  if (!options.privateLinks && isIP(host) && isPrivate(host)) throw closed;
-  const answer = await new Promise((done, fail2) => {
-    const guarded = (name, how, tell) => lookup(name, { ...how, all: true }, (err, all) => {
-      if (err) return tell(err);
-      const open = options.privateLinks ? all : all.filter((a) => !isPrivate(a.address));
-      if (!open.length) return tell(closed);
-      return how.all ? tell(null, open) : tell(null, open[0].address, open[0].family);
-    });
-    const ask = (url.protocol === "https:" ? https : http).get(url, { lookup: guarded, timeout: 15e3, signal: options.signal, headers: { "user-agent": "Mozilla/5.0 (compatible; sketchpad/1.0)", accept: "text/html,application/pdf,image/*,*/*;q=0.5", "accept-encoding": "gzip, deflate, br" } }, (res) => {
-      const bits = [];
-      let size = 0;
-      res.on("data", (b) => {
-        size += b.length;
-        if (size > MOST) {
-          ask.destroy(new CannotRead(`${url.hostname} sent more than 40 MB.`));
-          return;
-        }
-        bits.push(b);
-      });
-      res.on("end", () => done({ status: res.statusCode ?? 0, headers: res.headers, data: Buffer.concat(bits) }));
-      res.on("error", fail2);
-    });
-    ask.on("timeout", () => ask.destroy(new CannotRead(`${url.hostname} took too long to answer.`)));
-    ask.on("error", (err) => fail2(err instanceof CannotRead || options.signal?.aborted ? err : new CannotRead(`${url.hostname} could not be reached. Check the link.`)));
-  });
-  if (answer.status >= 300 && answer.status < 400 && answer.headers.location) {
-    if (hops >= 5) throw new CannotRead(`${url.hostname} keeps sending the link elsewhere.`);
-    return fetchLink(new URL(answer.headers.location, url).href, options, hops + 1);
-  }
-  if (answer.status === 401 || answer.status === 403) throw new CannotRead(`${url.hostname} does not let its page be read (it may need signing in). Copy the text and paste it, or send a screenshot.`);
-  if (answer.status !== 200) throw new CannotRead(`${url.hostname} answered with error ${answer.status}. Check the link.`);
-  const packed = answer.headers["content-encoding"], cap = { maxOutputLength: MOST };
-  const data = packed === "gzip" ? gunzipSync(answer.data, cap) : packed === "br" ? brotliDecompressSync(answer.data, cap) : packed === "deflate" ? inflateSync(answer.data, cap) : answer.data;
-  return { name: decodeURIComponent(url.pathname.split("/").pop() || url.hostname), type: answer.headers["content-type"] ?? "", data };
-}
-async function choose(materials, question, { room = 6e4, pictures = 6 } = {}) {
-  const asked = new Set(words(question)), named = new Set([...question.matchAll(/(?:pages?|slides?|pg\.?|p\.|sheet|पृष्ठ|पेज|स्लाइड|página|seite)\s*(?:no\.?\s*|number\s*|#)?(\d{1,4})(?:\s*(?:-|–|to|and|&|,)\s*(\d{1,4}))?/gi)].flatMap((m) => {
-    const a = +m[1], b = m[2] ? +m[2] : a;
-    return b > a && b - a < 12 ? [...Array(b - a + 1)].map((_, i) => a + i) : [a, b];
-  }));
-  const all = materials.flatMap((m) => m.parts.map((p) => ({ m, p, bag: words(p.text), score: 0 }))), seenIn = /* @__PURE__ */ new Map();
-  for (const a of all) for (const w of new Set(a.bag)) if (asked.has(w)) seenIn.set(w, (seenIn.get(w) ?? 0) + 1);
-  for (const a of all) {
-    const count = /* @__PURE__ */ new Map();
-    for (const w of a.bag) if (asked.has(w)) count.set(w, (count.get(w) ?? 0) + 1);
-    for (const [w, c] of count) a.score += Math.log(1 + all.length / seenIn.get(w)) * (c / (c + 1.2));
-    if (named.has(a.p.n) && /page|slide|sheet/.test(a.p.where)) a.score += 1e3;
-  }
-  const size = (a) => a.p.text.length + 40, kept2 = /* @__PURE__ */ new Set();
-  let used = 0;
-  const keep = (a, limit) => {
-    if (a && !kept2.has(a) && used + size(a) <= limit) {
-      kept2.add(a);
-      used += size(a);
-    }
-  };
-  if (all.reduce((sum, a) => sum + size(a), 0) <= room) all.forEach((a) => kept2.add(a));
-  else {
-    const best = all.filter((a) => a.score > 0).sort((a, b) => b.score - a.score);
-    if (best[0] && size(best[0]) > room) best[0].p = { ...best[0].p, text: best[0].p.text.slice(0, Math.max(200, room - 40)) };
-    for (const a of best) keep(a, a === best[0] || a.score >= 1e3 ? room : room * 0.75);
-    for (const m of materials) keep(all.find((a) => a.m === m), room);
-    for (let step = Math.max(1, Math.floor(all.length / 24)); step >= 1; step = step > 1 ? Math.floor(step / 2) : 0) for (let i = 0; i < all.length; i += step) keep(all[i], room);
-  }
-  const text = materials.map((m) => {
-    const mine = all.filter((a) => a.m === m && kept2.has(a) && a.p.text);
-    return mine.length ? `### ${m.name} (${m.kind})
-${mine.map((a) => `[${a.p.where}]
-${a.p.text}`).join("\n\n")}` : m.pictures.length || m.photograph ? `### ${m.name} (${m.kind}): shown as pictures` : "";
-  }).filter(Boolean).join("\n\n");
-  const left = materials.flatMap((m) => {
-    const mine = all.filter((a) => a.m === m), has = mine.filter((a) => kept2.has(a)).length;
-    return mine.length > has ? [`${m.name}: read ${has} of ${mine.length} ${/page|slide|sheet/.exec(mine[0].p.where)?.[0] ?? "part"}s, the ones closest to the question`] : [];
-  });
-  const seen = materials.filter((m) => m.kind === "picture").flatMap((m) => m.pictures);
-  for (const m of materials) if (m.photograph) {
-    const mine = all.filter((a) => a.m === m), byNumber = mine.filter((a) => a.score >= 1e3), scans = mine.filter((a) => a.p.text.length < 40), near = mine.filter((a) => a.score > 0).sort((a, b) => b.score - a.score).slice(0, 2);
-    const want = [...new Set([...byNumber, ...mine.length <= 3 ? mine : [], ...scans, ...near].map((a) => a.p.n))].slice(0, Math.max(0, pictures - seen.length)).sort((a, b) => a - b);
-    seen.push(...await m.photograph(want));
-    if (scans.length > want.length) left.push(`${m.name}: ${scans.length} pages are scans; only pages ${want.join(", ")} were looked at. Ask about a page by its number to have it read.`);
-  }
-  const inside2 = materials.filter((m) => m.kind !== "picture").flatMap((m) => m.pictures.map((p) => ({ p, score: all.find((a) => a.m === m && p.where.endsWith(`, ${a.p.where}`))?.score ?? 0 }))).sort((a, b) => b.score - a.score).map((x) => x.p);
-  return { text, pictures: [...seen, ...inside2].slice(0, pictures), left };
-}
-var CannotRead, MOST, LONGEST_SIDE, need, pdfFolder, reader, pdfReader, NAMED, plain, PRIVATE, isPrivate, words;
-var init_sources = __esm({
-  "src/sources.ts"() {
-    CannotRead = class extends Error {
-    };
-    MOST = 40 * 1024 * 1024;
-    LONGEST_SIDE = 1568;
-    need = createRequire(import.meta.url);
-    pdfFolder = () => {
-      try {
-        return dirname(need.resolve("pdfjs-dist/package.json"));
-      } catch {
-        throw new CannotRead('PDF files need the package pdfjs-dist. Run "npm install" in the sketchpad folder once.');
-      }
-    };
-    pdfReader = (folder) => reader ??= (async () => {
-      const { warn, log } = console, quiet = (say) => (...what2) => {
-        if (!/@napi-rs\/canvas|polyfill/.test(String(what2[0]))) say(...what2);
-      };
-      console.warn = quiet(warn);
-      console.log = quiet(log);
-      try {
-        return await import(pathToFileURL(join(folder, "legacy/build/pdf.mjs")).href);
-      } finally {
-        console.warn = warn;
-        console.log = log;
-      }
-    })();
-    NAMED = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", mdash: "\u2014", ndash: "\u2013", hellip: "\u2026", rsquo: "\u2019", lsquo: "\u2018", ldquo: "\u201C", rdquo: "\u201D", times: "\xD7", deg: "\xB0", middot: "\xB7", bull: "\u2022" };
-    plain = (s) => s.replace(/&(#x[\da-f]+|#\d+|\w+);/gi, (all, e) => {
-      try {
-        return e[0] === "#" ? String.fromCodePoint(/^#x/i.test(e) ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10)) : NAMED[e.toLowerCase()] ?? all;
-      } catch {
-        return "";
-      }
-    });
-    PRIVATE = new BlockList();
-    for (const [net, bits] of [["0.0.0.0", 8], ["10.0.0.0", 8], ["100.64.0.0", 10], ["127.0.0.0", 8], ["169.254.0.0", 16], ["172.16.0.0", 12], ["192.0.0.0", 24], ["192.168.0.0", 16], ["198.18.0.0", 15], ["224.0.0.0", 3]]) PRIVATE.addSubnet(net, bits, "ipv4");
-    for (const [net, bits] of [["::", 128], ["::1", 128], ["64:ff9b::", 96], ["fc00::", 7], ["fe80::", 10], ["ff00::", 8]]) PRIVATE.addSubnet(net, bits, "ipv6");
-    isPrivate = (ip) => {
-      const v4 = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(ip)?.[1];
-      return v4 ? isPrivate(v4) : PRIVATE.check(ip, isIP(ip) === 6 ? "ipv6" : "ipv4");
-    };
-    words = (s) => s.toLowerCase().match(/[\p{L}\p{M}\p{N}]{2,}/gu) ?? [];
-  }
-});
-
-// scripts/ingest.mjs
-var ingest_exports = {};
-__export(ingest_exports, {
-  YOUTUBE_RE: () => YOUTUBE_RE,
-  extractYoutubeId: () => extractYoutubeId,
-  formatTimestamp: () => formatTimestamp,
-  ingestSources: () => ingestSources,
-  ingestYoutube: () => ingestYoutube,
-  isYoutubeUrl: () => isYoutubeUrl
-});
-import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync as readFileSync2, statSync, writeFileSync } from "node:fs";
-import { basename, extname, join as join2, resolve } from "node:path";
-function formatTimestamp(ms) {
-  const total = Math.max(0, Math.floor((Number(ms) || 0) / 1e3));
-  const h = Math.floor(total / 3600);
-  const m = Math.floor(total % 3600 / 60);
-  const s = total % 60;
-  const pad = (x) => String(x).padStart(2, "0");
-  return h > 0 ? `${pad(h)}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
-}
-function runPythonHelper(mode, arg, timeoutMs = 45e3) {
-  const helper = resolve(import.meta.dirname, "ingest_helper.py");
-  return new Promise((done) => {
-    let settled = false;
-    const finish = (val) => {
-      if (!settled) {
-        settled = true;
-        done(val);
-      }
-    };
-    const child = spawn("python", [helper, mode, arg], { stdio: ["ignore", "pipe", "pipe"] });
-    let stdout = "";
-    const timer = setTimeout(() => {
-      try {
-        child.kill();
-      } catch {
-      }
-      finish(null);
-    }, timeoutMs);
-    timer.unref?.();
-    child.stdout.on("data", (b) => {
-      stdout += String(b);
-    });
-    child.on("error", () => {
-      clearTimeout(timer);
-      finish(null);
-    });
-    child.on("close", () => {
-      clearTimeout(timer);
-      try {
-        const parsed = JSON.parse(stdout.trim());
-        finish(parsed?.ok ? parsed : null);
-      } catch {
-        finish(null);
-      }
-    });
-  });
-}
-async function fetchYoutubeViaInnerTube(videoId) {
-  const { Innertube } = await import("youtubei.js");
-  const yt = await Innertube.create({ retrieve_player: false });
-  const info = await yt.getInfo(videoId);
-  const title = info?.basic_info?.title || `YouTube ${videoId}`;
-  const durationSec = Number(info?.basic_info?.duration || 0);
-  const chapters = (info?.player_overlays?.decorated_player_bar?.player_bar?.markers_map || []).flatMap((m) => m?.value?.chapters || []).map((c) => ({ title: String(c?.title?.toString?.() || c?.title || "").trim(), startMs: Number(c?.time_range_start_millis || 0) })).filter((c) => c.title);
-  const tr = await info.getTranscript();
-  const rawSegs = tr?.transcript?.content?.body?.initial_segments || [];
-  const segments = rawSegs.filter((s) => s?.snippet?.text).map((s) => ({
-    startMs: Number(s.start_ms || 0),
-    durationMs: Math.max(0, Number(s.end_ms || s.start_ms || 0) - Number(s.start_ms || 0)),
-    text: String(s.snippet.text).replace(/\s+/g, " ").trim()
-  })).filter((s) => s.text);
-  if (!segments.length) throw new Error("InnerTube returned no transcript segments");
-  return { videoId, title, durationSec, chapters, segments, source: "youtubei.js" };
-}
-async function fetchYoutubeViaWatchPage(videoId) {
-  const res = await fetch(`https://www.youtube.com/watch?v=${videoId}`, {
-    headers: { "user-agent": "Mozilla/5.0 (compatible; Pencil/2.0)", "accept-language": "en-US,en;q=0.9" },
-    signal: AbortSignal.timeout(15e3)
-  });
-  if (!res.ok) throw new Error(`YouTube HTTP ${res.status}`);
-  const html = await res.text();
-  const title = decodeXmlEntities(/<title>([^<]+)<\/title>/i.exec(html)?.[1]?.replace(/\s*-\s*YouTube$/i, "") || `YouTube ${videoId}`);
-  const marker = "ytInitialPlayerResponse = ";
-  const at = html.indexOf(marker);
-  if (at < 0) throw new Error("No player response found");
-  const end = html.indexOf(";</script>", at);
-  const jsonText = html.slice(at + marker.length, end > at ? end : void 0);
-  const pr = JSON.parse(jsonText.slice(0, jsonText.lastIndexOf("}") + 1));
-  const tracks = pr?.captions?.playerCaptionsTracklistRenderer?.captionTracks || [];
-  if (!tracks.length) throw new Error("No caption tracks available for this video");
-  const chosen = tracks.find((t) => /^en/i.test(t.languageCode || "")) || tracks[0];
-  const xmlRes = await fetch(chosen.baseUrl, { signal: AbortSignal.timeout(15e3) });
-  const xml = await xmlRes.text();
-  const segments = [...xml.matchAll(/<text\b[^>]*start="([^"]+)"(?:\s+dur="([^"]+)")?[^>]*>([\s\S]*?)<\/text>/gi)].map((m) => ({
-    startMs: Math.round(parseFloat(m[1]) * 1e3),
-    durationMs: Math.round(parseFloat(m[2] || "0") * 1e3),
-    text: decodeXmlEntities(m[3])
-  })).filter((s) => s.text);
-  if (!segments.length) throw new Error("Empty caption XML");
-  const durationSec = Number(pr?.videoDetails?.lengthSeconds || 0);
-  return { videoId, title, durationSec, chapters: [], segments, source: "watch-page-xml" };
-}
-async function ingestYoutube(urlOrId) {
-  const videoId = extractYoutubeId(urlOrId);
-  if (!videoId) throw new Error(`Not a valid YouTube URL or video ID: ${urlOrId}`);
-  const errs = [];
-  try {
-    return await fetchYoutubeViaInnerTube(videoId);
-  } catch (e) {
-    errs.push(`youtubei.js: ${e.message}`);
-  }
-  try {
-    return await fetchYoutubeViaWatchPage(videoId);
-  } catch (e) {
-    errs.push(`watch-page: ${e.message}`);
-  }
-  const py = await runPythonHelper("youtube", videoId);
-  if (py?.segments?.length) {
-    return { videoId, title: `YouTube ${videoId}`, durationSec: 0, chapters: [], segments: py.segments, source: "python-youtube-transcript-api" };
-  }
-  throw new Error(`Could not fetch YouTube transcript (${errs.join("; ")}). Tip: if your host LLM can watch videos natively, analyze it directly and pass --notes brief.md.`);
-}
-async function ingestSources(inputs, { assetsDir, page } = {}) {
-  const items = [];
-  const expanded = [];
-  for (const raw of inputs) {
-    if (/^https?:\/\//i.test(raw)) {
-      expanded.push(raw);
-      continue;
-    }
-    const abs = resolve(raw);
-    if (!existsSync(abs)) continue;
-    if (statSync(abs).isDirectory()) {
-      for (const entry of readdirSync(abs)) {
-        const child = join2(abs, entry);
-        if (statSync(child).isFile() && /\.(pdf|pptx|docx|xlsx|epub|html?|md|txt|csv|png|jpe?g|webp)$/i.test(entry)) {
-          expanded.push(child);
-        }
-      }
-    } else {
-      expanded.push(abs);
-    }
-  }
-  for (const input of expanded) {
-    if (isYoutubeUrl(input)) {
-      const yt = await ingestYoutube(input);
-      items.push({
-        name: yt.title,
-        kind: "youtube",
-        url: input,
-        durationSec: yt.durationSec,
-        chapters: yt.chapters,
-        segments: yt.segments,
-        parts: yt.segments.map((s, i) => ({
-          n: i + 1,
-          where: formatTimestamp(s.startMs),
-          startMs: s.startMs,
-          text: s.text
-        })),
-        assets: []
-      });
-      continue;
-    }
-    const isUrl = /^https?:\/\//i.test(input);
-    const ext = isUrl ? "" : extname(input).toLowerCase();
-    if (!isUrl && /\.(md|txt|csv|json|xml|rst)$/i.test(ext)) {
-      const text = readFileSync2(input, "utf8");
-      items.push({
-        name: basename(input),
-        kind: "text",
-        path: input,
-        parts: splitTextSections(text),
-        assets: []
-      });
-      continue;
-    }
-    try {
-      const { readSource: readSource2 } = await Promise.resolve().then(() => (init_sources(), sources_exports));
-      const src = isUrl ? { url: input } : { name: basename(input), data: readFileSync2(input) };
-      const noopPage = async () => {
-        throw new Error("no browser");
-      };
-      const mat = await readSource2(src, { page: page ?? noopPage });
-      const savedAssets = [];
-      if (assetsDir && mat.pictures?.length) {
-        mkdirSync(assetsDir, { recursive: true });
-        mat.pictures.forEach((pic, idx) => {
-          const file = join2(assetsDir, `${basename(input).replace(/[^\w.-]/g, "_")}-${idx + 1}.jpg`);
-          writeFileSync(file, pic.data);
-          savedAssets.push({ path: file, where: pic.where });
-        });
-      }
-      items.push({
-        name: mat.name,
-        kind: mat.kind,
-        path: isUrl ? void 0 : input,
-        url: isUrl ? input : void 0,
-        parts: mat.parts,
-        assets: savedAssets
-      });
-    } catch (err) {
-      if (!isUrl) {
-        const md = await runPythonHelper("markitdown", input);
-        if (md?.text?.trim()) {
-          items.push({
-            name: md.title || basename(input),
-            kind: "document",
-            path: input,
-            parts: splitTextSections(md.text),
-            assets: []
-          });
-          continue;
-        }
-      }
-      items.push({
-        name: isUrl ? input : basename(input),
-        kind: "error",
-        error: err instanceof Error ? err.message : String(err),
-        parts: [],
-        assets: []
-      });
-    }
-  }
-  return items;
-}
-function splitTextSections(text) {
-  const clean2 = String(text || "").replace(/\r\n?/g, "\n");
-  const lines2 = clean2.split("\n");
-  const parts = [];
-  let heading = "section 1";
-  let buf = [];
-  let n3 = 0;
-  const flush = () => {
-    const body = buf.join("\n").trim();
-    if (!body) return;
-    n3++;
-    parts.push({ n: n3, where: heading, text: body });
-    buf = [];
-  };
-  for (const line of lines2) {
-    const hm = /^#{1,3}\s+(.+)/.exec(line);
-    if (hm) {
-      if (buf.join("\n").trim().length > 0) flush();
-      heading = hm[1].trim();
-    } else if (buf.join("\n").length > 4e3 && !line.trim()) {
-      flush();
-      heading = `section ${n3 + 1}`;
-    }
-    buf.push(line);
-  }
-  flush();
-  return parts;
-}
-var YOUTUBE_RE, isYoutubeUrl, extractYoutubeId, decodeXmlEntities;
-var init_ingest = __esm({
-  "scripts/ingest.mjs"() {
-    YOUTUBE_RE = /(?:youtube\.com\/(?:watch\?[^\s]*v=|shorts\/|live\/|embed\/)|youtu\.be\/)([A-Za-z0-9_-]{11})/i;
-    isYoutubeUrl = (s) => YOUTUBE_RE.test(String(s || ""));
-    extractYoutubeId = (s) => YOUTUBE_RE.exec(String(s || ""))?.[1] ?? "";
-    decodeXmlEntities = (s) => String(s || "").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(Number(d))).replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(parseInt(h, 16))).replace(/\s+/g, " ").trim();
-  }
-});
-
 // scripts/timing-qa.mjs
 var timing_qa_exports = {};
 __export(timing_qa_exports, {
   check2dTimingSync: () => check2dTimingSync,
   check3dTimingSync: () => check3dTimingSync
 });
-import { pathToFileURL as pathToFileURL2 } from "node:url";
+import { pathToFileURL } from "node:url";
 function extractBeatMapFromXml(sourceXml) {
   const byBeat = /* @__PURE__ */ new Map();
   const re = /<beat\b[^>]*\bn\s*=\s*["'](\d+)["'][^>]*>([\s\S]*?)<\/beat>/gi;
@@ -888,14 +247,14 @@ var init_timing_qa = __esm({
     };
     norm = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9\s]/g, " ").replace(/\s+/g, " ").trim();
     hasWord = (text, word) => new RegExp(`\\b${word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(text);
-    if (process.argv[1] && import.meta.url === pathToFileURL2(process.argv[1]).href) {
-      const { readFileSync: readFileSync12 } = await import("node:fs");
+    if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+      const { readFileSync: readFileSync13 } = await import("node:fs");
       const file = process.argv[2];
       if (!file) {
         console.error("Usage: node scripts/timing-qa.mjs <lesson.xml|model.js>");
         process.exit(1);
       }
-      const text = readFileSync12(file, "utf8");
+      const text = readFileSync13(file, "utf8");
       if (file.endsWith(".js")) {
         const res = check3dTimingSync({ code: text });
         console.log(JSON.stringify(res, null, 2));
@@ -926,8 +285,8 @@ __export(static_qa_exports, {
   verify3dJs: () => verify3dJs,
   verifyLessonSource: () => verifyLessonSource
 });
-import { readFileSync as readFileSync3 } from "node:fs";
-import { pathToFileURL as pathToFileURL3 } from "node:url";
+import { readFileSync } from "node:fs";
+import { pathToFileURL as pathToFileURL2 } from "node:url";
 function unwrapModel3d(raw) {
   let code = String(raw || "").trim().replace(/^```\w*\s*\n?/, "").replace(/\n?```\s*$/, "");
   const m = /^((?:\s*(?:\/\/[^\n]*\n?|\/\*[\s\S]*?\*\/\s*))*)\s*(?:export\s+(?:default\s+)?)?(?:function\s+build\s*\(\s*api\s*\)\s*\{|(?:const|let|var)\s+build\s*=\s*\(\s*api\s*\)\s*=>\s*\{)/.exec(code);
@@ -1273,7 +632,7 @@ var init_static_qa = __esm({
       "zoomTo",
       "lookFrom"
     ]);
-    if (process.argv[1] && import.meta.url === pathToFileURL3(process.argv[1]).href) {
+    if (process.argv[1] && import.meta.url === pathToFileURL2(process.argv[1]).href) {
       const files = process.argv.slice(2);
       if (!files.length) {
         console.error("Usage: node scripts/static-qa.mjs <lesson.xml|model.js> [...]");
@@ -1282,7 +641,7 @@ var init_static_qa = __esm({
       const parts = /* @__PURE__ */ new Set();
       let allPass = true;
       for (const file of files) {
-        const raw = readFileSync3(file, "utf8");
+        const raw = readFileSync(file, "utf8");
         const res = verifyLessonSource(raw, file, parts);
         if (res.kind === "2d") for (const p of extractDefinedParts(raw)) parts.add(p);
         console.log(`Static QA (${file}, ${res.kind}): ${res.pass ? "PASS" : "FAIL"} \u2014 ${res.errors.length} error(s), ${res.warnings.length} warning(s)`);
@@ -1292,6 +651,909 @@ var init_static_qa = __esm({
       }
       if (!allPass) process.exit(1);
     }
+  }
+});
+
+// scripts/encode-link.mjs
+var encode_link_exports = {};
+__export(encode_link_exports, {
+  DEFAULT_BASE_URL: () => DEFAULT_BASE_URL,
+  DEFAULT_MAX_COMPRESSED_BYTES: () => DEFAULT_MAX_COMPRESSED_BYTES,
+  deflateRawB64Url: () => deflateRawB64Url,
+  encodeFilesToLinks: () => encodeFilesToLinks,
+  encodeItems: () => encodeItems,
+  encodeOpts: () => encodeOpts,
+  sanitizeLang: () => sanitizeLang
+});
+import { createHash } from "node:crypto";
+import { mkdirSync, readFileSync as readFileSync2, writeFileSync } from "node:fs";
+import { basename, dirname, resolve } from "node:path";
+import { pathToFileURL as pathToFileURL3 } from "node:url";
+import { deflateRawSync } from "node:zlib";
+function deflateRawB64Url(text) {
+  const buf = deflateRawSync(Buffer.from(String(text || ""), "utf8"), { level: 9 });
+  const b64 = buf.toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  return { b64, bytes: buf.length };
+}
+function sanitizeLang(lang = "en") {
+  return String(lang || "en").replace(/[^a-zA-Z0-9-]/g, "").toLowerCase() || "en";
+}
+function encodeOpts({ captions = "on", voice = "on" } = {}) {
+  const cc = ["off", "0", "false", "no"].includes(String(captions).toLowerCase()) ? "0" : "1";
+  const v = ["off", "none", "0", "false", "no"].includes(String(voice).toLowerCase()) ? "0" : "1";
+  return `cc${cc}v${v}`;
+}
+function extractPartDefsMap(xml) {
+  const map = /* @__PURE__ */ new Map();
+  for (const m of String(xml || "").matchAll(/<(part|symbol)\b[^>]*\bid\s*=\s*["']([^"']+)["'][^>]*>[\s\S]*?<\/\1>/gi)) {
+    map.set(m[2], m[0]);
+  }
+  return map;
+}
+function injectBorrowedParts(sceneXml, partDefs) {
+  if (!partDefs.size || !/<(?:put|use|net)\b/i.test(sceneXml)) return sceneXml;
+  const borrowed = [];
+  for (let pass = 0; pass < 5; pass++) {
+    const text = sceneXml + borrowed.join("\n");
+    let added = false;
+    for (const [pid, pxml] of partDefs.entries()) {
+      const esc = pid.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const already = new RegExp(`<(?:part|symbol)\\b[^>]*\\bid\\s*=\\s*["']${esc}["']`, "i").test(text);
+      const used = new RegExp(`(?:part|href)\\s*=\\s*["']#?${esc}["']|[:;"\\s]${esc}[;"@]`).test(text);
+      if (used && !already && !borrowed.includes(pxml)) {
+        borrowed.push(pxml);
+        added = true;
+      }
+    }
+    if (!added) break;
+  }
+  if (!borrowed.length) return sceneXml;
+  return sceneXml.replace(/<svg\b[^>]*>/i, (tag) => `${tag}
+${borrowed.join("\n")}
+`);
+}
+function split2dIntoChunks(xml, title, partDefs, maxBytes) {
+  const scenes = [...String(xml || "").matchAll(/<scene\b[^>]*>[\s\S]*?<\/scene>/gi)].map((m) => m[0]);
+  if (scenes.length <= 1) return [{ kind: "2d", title, source: xml }];
+  const allParts = new Map([...partDefs, ...extractPartDefsMap(xml)]);
+  const chunks = [];
+  let cur = [];
+  let idx = 1;
+  const wrap = (list, partNum) => {
+    const label = scenes.length > list.length ? `${title} (Part ${partNum})` : title;
+    const safeT = label.replace(/"/g, "'");
+    const fixed = list.map((s) => injectBorrowedParts(s, allParts));
+    return `<lesson title="${safeT}">
+${fixed.join("\n")}
+</lesson>`;
+  };
+  for (const sc of scenes) {
+    const cand = [...cur, sc];
+    const { bytes } = deflateRawB64Url(wrap(cand, idx));
+    if (cur.length && bytes > maxBytes) {
+      chunks.push({ kind: "2d", title: `${title} (Part ${idx})`, source: wrap(cur, idx) });
+      idx++;
+      cur = [sc];
+    } else {
+      cur = cand;
+    }
+  }
+  if (cur.length) {
+    chunks.push({ kind: "2d", title: chunks.length ? `${title} (Part ${idx})` : title, source: wrap(cur, idx) });
+  }
+  return chunks;
+}
+function encodeItems(items, {
+  language = "en",
+  captions = "on",
+  voice = "on",
+  baseUrl = DEFAULT_BASE_URL,
+  maxBytes = DEFAULT_MAX_COMPRESSED_BYTES,
+  forceChained = false
+} = {}) {
+  const lang = sanitizeLang(language);
+  const opts = encodeOpts({ captions, voice });
+  const base = baseUrl.replace(/\/+$/, "") + "/";
+  if (!forceChained) {
+    if (items.length === 1) {
+      const mode = items[0].kind;
+      let src = items[0].source;
+      if (mode === "3d" && items[0].title && !/^\/\/\s*TITLE:/m.test(src)) {
+        src = `// TITLE: ${items[0].title}
+${src}`;
+      }
+      const { b64, bytes } = deflateRawB64Url(src);
+      if (bytes <= maxBytes) {
+        const url = `${base}#v1.${mode}.${lang}.${opts}.${b64}`;
+        return {
+          chained: false,
+          lessonId: null,
+          mode,
+          totalBytes: bytes,
+          links: [{ index: 1, total: 1, title: items[0].title, mode, url, compressedBytes: bytes, urlLength: url.length }]
+        };
+      }
+    } else {
+      const bundleJson = JSON.stringify(items);
+      const { b64, bytes } = deflateRawB64Url(bundleJson);
+      if (bytes <= maxBytes) {
+        const url = `${base}#v1.bundle.${lang}.${opts}.${b64}`;
+        return {
+          chained: false,
+          lessonId: null,
+          mode: "bundle",
+          totalBytes: bytes,
+          links: [{ index: 1, total: 1, title: items[0].title, mode: "bundle", url, compressedBytes: bytes, urlLength: url.length }]
+        };
+      }
+    }
+  }
+  const partDefs = /* @__PURE__ */ new Map();
+  const expanded = [];
+  for (const item of items) {
+    if (item.kind === "2d") {
+      for (const [k, v] of extractPartDefsMap(item.source)) partDefs.set(k, v);
+      const src = injectBorrowedParts(item.source, partDefs);
+      const { bytes } = deflateRawB64Url(src);
+      if (bytes <= maxBytes) expanded.push({ ...item, source: src });
+      else expanded.push(...split2dIntoChunks(src, item.title, partDefs, maxBytes));
+    } else {
+      let src = item.source;
+      if (item.title && !/^\/\/\s*TITLE:/m.test(src)) src = `// TITLE: ${item.title}
+${src}`;
+      expanded.push({ ...item, source: src });
+    }
+  }
+  const seed = expanded.map((x) => `${x.title}:${x.source.length}`).join("|");
+  const lessonId = createHash("sha256").update(seed).digest("hex").slice(0, 8);
+  const total = expanded.length;
+  let totalBytes = 0;
+  const links2 = expanded.map((ch, i) => {
+    const { b64, bytes } = deflateRawB64Url(ch.source);
+    totalBytes += bytes;
+    const url = `${base}#v1.part.${lessonId}.${i + 1}.${total}.${ch.kind}.${lang}.${opts}.${b64}`;
+    return {
+      index: i + 1,
+      total,
+      title: ch.title,
+      mode: ch.kind,
+      url,
+      compressedBytes: bytes,
+      urlLength: url.length
+    };
+  });
+  return { chained: true, lessonId, mode: "part", totalBytes, links: links2 };
+}
+function encodeFilesToLinks(filePaths, options = {}) {
+  const items = [];
+  const accumulatedParts = /* @__PURE__ */ new Set();
+  const qaReports = [];
+  const lang = sanitizeLang(options.language || "en");
+  for (const fp of filePaths) {
+    const raw = readFileSync2(resolve(fp), "utf8");
+    const name = basename(fp);
+    const qa = verifyLessonSource(raw, name, accumulatedParts);
+    qaReports.push({ file: name, ...qa });
+    let source = raw;
+    let itemTitle = "";
+    if (qa.kind === "2d") {
+      for (const p of extractDefinedParts(raw)) accumulatedParts.add(p);
+      itemTitle = /<lesson[^>]*title="([^"]*)"/i.exec(raw)?.[1] || "";
+    } else {
+      source = unwrapModel3d(raw).code;
+    }
+    itemTitle = itemTitle || name.replace(/\.[^.]+$/, "").replace(/[-_]+/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+    items.push({ kind: qa.kind, title: itemTitle, language: lang, source });
+  }
+  if (options.title && items.length === 1) items[0].title = options.title;
+  const result = encodeItems(items, options);
+  if (options.bundleOut) {
+    const out = resolve(options.bundleOut);
+    mkdirSync(dirname(out), { recursive: true });
+    writeFileSync(out, JSON.stringify({
+      format: "pencil-bundle-v1",
+      lessonId: result.lessonId,
+      language: lang,
+      captions: options.captions || "on",
+      voice: options.voice || "on",
+      items
+    }, null, 2));
+    result.bundlePath = out;
+  }
+  return { ...result, items, qaReports, qaPass: qaReports.every((r) => r.pass) };
+}
+var DEFAULT_BASE_URL, DEFAULT_MAX_COMPRESSED_BYTES;
+var init_encode_link = __esm({
+  async "scripts/encode-link.mjs"() {
+    await init_static_qa();
+    DEFAULT_BASE_URL = "https://kushagarwal2910-lang.github.io/pencil/play/";
+    DEFAULT_MAX_COMPRESSED_BYTES = 8e3;
+    if (process.argv[1] && import.meta.url === pathToFileURL3(process.argv[1]).href) {
+      const args = process.argv.slice(2);
+      const files = [];
+      const opt2 = {};
+      for (let i = 0; i < args.length; i++) {
+        const a = args[i];
+        if (a === "--title") opt2.title = args[++i];
+        else if (a === "--language") opt2.language = args[++i];
+        else if (a === "--captions") opt2.captions = args[++i];
+        else if (a === "--voice") opt2.voice = args[++i];
+        else if (a === "--base-url") opt2.baseUrl = args[++i];
+        else if (a === "--max-bytes") opt2.maxBytes = Number(args[++i]);
+        else if (a === "--bundle-out") opt2.bundleOut = args[++i];
+        else if (a === "--force-chained") opt2.forceChained = true;
+        else if (a === "--skip-qa") opt2.skipQa = true;
+        else if (a === "--json") opt2.json = true;
+        else if (!a.startsWith("-")) files.push(a);
+      }
+      if (!files.length) {
+        console.error('Usage: node scripts/encode-link.mjs <lesson.xml|model.js> [...] [--language en] [--title "..."] [--captions on|off] [--voice on|off]');
+        process.exit(1);
+      }
+      const res = encodeFilesToLinks(files, opt2);
+      if (opt2.json) {
+        console.log(JSON.stringify(res, null, 2));
+      } else {
+        for (const r of res.qaReports) {
+          console.log(`Static QA (${r.file}, ${r.kind}): ${r.pass ? "PASS" : "FAIL"} \u2014 ${r.errors.length} error(s), ${r.warnings.length} warning(s)`);
+          for (const e of r.errors) console.log(`  ERROR ${e.scene ? `[scene ${e.scene}] ` : ""}[${e.code}] ${e.message}`);
+          for (const w of r.warnings) console.log(`  WARN  ${w.scene ? `[scene ${w.scene}] ` : ""}[${w.code}] ${w.message}`);
+        }
+        if (!res.chained) {
+          const lk = res.links[0];
+          console.log(`
+LINK (${lk.compressedBytes} B compressed, ${lk.urlLength} chars):`);
+          console.log(`[\u25B6 Open Interactive Pencil Lesson](${lk.url})`);
+        } else {
+          console.log(`
+CHAINED LESSON (${res.links.length} chapters, lessonId=${res.lessonId}, ${res.totalBytes} B total compressed):`);
+          for (const lk of res.links) console.log(`- [\u25B6 Chapter ${lk.index}/${lk.total}: ${lk.title}](${lk.url})  (${lk.compressedBytes} B)`);
+        }
+        if (res.bundlePath) console.log(`BUNDLE: ${res.bundlePath}`);
+      }
+      if (!res.qaPass && !opt2.skipQa) process.exit(1);
+    }
+  }
+});
+
+// src/sources.ts
+var sources_exports = {};
+__export(sources_exports, {
+  CannotRead: () => CannotRead,
+  choose: () => choose,
+  readSource: () => readSource
+});
+import { lookup } from "node:dns";
+import { createRequire } from "node:module";
+import { readFileSync as readFileSync3 } from "node:fs";
+import * as http from "node:http";
+import * as https from "node:https";
+import { BlockList, isIP } from "node:net";
+import { dirname as dirname2, join } from "node:path";
+import { pathToFileURL as pathToFileURL4 } from "node:url";
+import { brotliDecompressSync, gunzipSync, inflateRawSync, inflateSync } from "node:zlib";
+async function readSource(source, options) {
+  if ("text" in source) return { name: source.name ?? "pasted text", kind: "text", parts: cut(source.text), pictures: [] };
+  if ("url" in source) {
+    if (/(?:youtube\.com|youtu\.be)/i.test(source.url)) {
+      try {
+        const { ingestYoutube: ingestYoutube2, formatTimestamp: formatTimestamp2 } = await Promise.resolve().then(() => (init_ingest(), ingest_exports));
+        const yt = await ingestYoutube2(source.url);
+        return {
+          name: yt.title,
+          kind: "text",
+          parts: yt.segments.map((s, i) => ({ n: i + 1, where: formatTimestamp2(s.startMs), text: s.text })),
+          pictures: []
+        };
+      } catch (err) {
+        throw new CannotRead(err instanceof Error ? err.message : String(err));
+      }
+    }
+    const got = await fetchLink(source.url, options);
+    return readFile(got.name, got.data, options, got.type);
+  }
+  return readFile(source.name, source.data, options);
+}
+async function readFile(name, data, options, type = "") {
+  if (!data.length) throw new CannotRead(`${name} is empty.`);
+  if (data.length > MOST) throw new CannotRead(`${name} is over 40 MB. Send a smaller file, or only the pages you need.`);
+  const start = data.subarray(0, 16), text = start.toString("latin1"), ext = /\.(\w+)$/.exec(name.toLowerCase())?.[1] ?? "";
+  if (data.subarray(0, 1024).includes("%PDF-")) return readPdf(name, data, options);
+  if (text.startsWith("PK")) return readOffice(name, data, options);
+  if (text.startsWith("\xD0\xCF\xE0")) throw new CannotRead(`${name} is in an old Office format. Save it as .pptx, .docx or .pdf and send that.`);
+  if (/ftyp(hei|hev|mif1|msf1)/.test(text)) throw new CannotRead(`${name} is a HEIC photo. Save or send it as JPEG.`);
+  if (text.startsWith("\xFF\xD8") || text.startsWith("\x89PNG") || text.startsWith("GIF8") || text.startsWith("BM") || text.startsWith("RIFF") && text.includes("WEBP") || /ftypavif/.test(text)) return { name, kind: "picture", parts: [], pictures: [await steady(data, name, options)] };
+  if (/ftyp|^ID3|^OggS|^RIFF|^\x1aE\xdf\xa3|^\xff[\xfb\xf3\xf2]/.test(text) || /^(mp3|mp4|mov|m4a|wav|webm|avi|mkv)$/.test(ext)) throw new CannotRead(`${name} is sound or video, which cannot be read. Send its transcript as text.`);
+  const words2 = decode(data, type);
+  if (words2 === void 0) throw new CannotRead(`${name} is not a kind of file that can be read. Send a PDF, a picture, PowerPoint, Word, Excel or text.`);
+  if (/^\s*(<\?xml[^>]*>\s*)?<svg[\s>]/i.test(words2)) return { name, kind: "picture", parts: [], pictures: [await steady(data, name, options, "image/svg+xml")] };
+  if (/html/.test(type) || /^(html?|xhtml)$/.test(ext) || /^\s*<(!doctype html|html)/i.test(words2)) {
+    const page = readHtml(words2);
+    if (page.text.length < 200) throw new CannotRead(`${name} shows almost no text without signing in or running its scripts. Copy the part you need and paste it, or send a screenshot.`);
+    return { name: page.title || name, kind: "web page", parts: cut(page.text), pictures: [] };
+  }
+  return { name, kind: "text", parts: cut(words2), pictures: [] };
+}
+async function steady(data, where2, { page }, type = "") {
+  try {
+    const out = await page("<!doctype html><body></body>", { width: 400, height: 300 }, ({ run }) => run(`(async () => {
+      const img = new Image(); img.src = 'data:${type || "image/*"};base64,${data.toString("base64")}'; await img.decode();
+      const w = img.naturalWidth || 1200, h = img.naturalHeight || 900, k = Math.min(1, ${LONGEST_SIDE} / Math.max(w, h)), c = document.createElement('canvas');
+      c.width = Math.max(1, Math.round(w * k)); c.height = Math.max(1, Math.round(h * k)); const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(img, 0, 0, c.width, c.height);
+      return c.toDataURL('image/jpeg', 0.85).split(',')[1]; })()`, 3e4));
+    return { type: "image/jpeg", data: Buffer.from(out, "base64"), where: where2 };
+  } catch {
+    throw new CannotRead(`${where2} could not be opened as a picture. It may be damaged.`);
+  }
+}
+async function readPdf(name, data, options) {
+  const folder = pdfFolder(), pdf = await pdfReader(folder);
+  const at = (p) => `${join(folder, p).replace(/\\/g, "/")}/`;
+  let doc;
+  try {
+    doc = await pdf.getDocument({ data: new Uint8Array(data), cMapUrl: at("cmaps"), cMapPacked: true, standardFontDataUrl: at("standard_fonts"), useSystemFonts: false, disableFontFace: true, isEvalSupported: false, verbosity: 0 }).promise;
+  } catch (err) {
+    throw new CannotRead(err?.name === "PasswordException" ? `${name} is locked with a password. Send a copy without one.` : `${name} could not be opened. It may be damaged.`);
+  }
+  const parts = [];
+  for (let n3 = 1; n3 <= doc.numPages; n3++) {
+    options.signal?.throwIfAborted();
+    const page = await doc.getPage(n3), items = (await page.getTextContent()).items;
+    parts.push({ where: `page ${n3}`, n: n3, text: items.map((i) => i.str + (i.hasEOL ? "\n" : "")).join("").replace(/[ \t]+/g, " ").replace(/\n{3,}/g, "\n\n").trim() });
+    page.cleanup();
+  }
+  await doc.loadingTask.destroy();
+  return { name, kind: "pdf", parts, pictures: [], photograph: (pages) => photographPdf(name, data, pages, folder, options) };
+}
+async function photographPdf(name, data, pages, folder, { page }) {
+  if (!pages.length) return [];
+  const code = (f) => readFileSync3(join(folder, "legacy/build", f)).toString("base64");
+  const shots = await page("<!doctype html><body></body>", { width: 400, height: 300 }, async ({ run }) => {
+    await run(`(async () => { globalThis.pdfjsWorker = await import('data:text/javascript;base64,${code("pdf.worker.min.mjs")}'); globalThis.pdf = await import('data:text/javascript;base64,${code("pdf.min.mjs")}'); return 1; })()`, 3e4);
+    await run(`(async () => { const raw = atob('${data.toString("base64")}'), bytes = Uint8Array.from(raw, (c) => c.charCodeAt(0)); globalThis.doc = await pdf.getDocument({ data: bytes, verbosity: 0, isEvalSupported: false }).promise; return 1; })()`, 6e4);
+    const out = [];
+    for (const n3 of pages) out.push(await run(`(async () => { const p = await doc.getPage(${n3}), one = p.getViewport({ scale: 1 }), v = p.getViewport({ scale: Math.min(3, ${LONGEST_SIDE} / Math.max(one.width, one.height)) }), c = document.createElement('canvas'); c.width = Math.round(v.width); c.height = Math.round(v.height); await p.render({ canvas: c, canvasContext: c.getContext('2d'), viewport: v }).promise; return c.toDataURL('image/jpeg', 0.85).split(',')[1]; })()`, 3e4));
+    return out;
+  });
+  return shots.map((s, i) => ({ type: "image/jpeg", data: Buffer.from(s, "base64"), where: `${name}, page ${pages[i]}` }));
+}
+function unzip(data) {
+  let end = data.length - 22;
+  while (end >= 0 && data.readUInt32LE(end) !== 101010256) end--;
+  if (end < 0) throw new CannotRead("The file is damaged.");
+  const entries = /* @__PURE__ */ new Map();
+  let left = 300 * 1024 * 1024;
+  for (let k = data.readUInt16LE(end + 10), p = data.readUInt32LE(end + 16); k > 0 && data.readUInt32LE(p) === 33639248; k--) {
+    const n3 = data.readUInt16LE(p + 28);
+    entries.set(data.toString("utf8", p + 46, p + 46 + n3), { method: data.readUInt16LE(p + 10), size: data.readUInt32LE(p + 20), at: data.readUInt32LE(p + 42) });
+    p += 46 + n3 + data.readUInt16LE(p + 30) + data.readUInt16LE(p + 32);
+  }
+  return {
+    names: [...entries.keys()],
+    read(name) {
+      const e = entries.get(name.replace(/^\//, ""));
+      if (!e) return void 0;
+      const from = e.at + 30 + data.readUInt16LE(e.at + 26) + data.readUInt16LE(e.at + 28), raw = data.subarray(from, from + e.size);
+      const out = e.method === 0 ? raw : inflateRawSync(raw, { maxOutputLength: Math.max(1, left) });
+      left -= out.length;
+      return out;
+    }
+  };
+}
+function paragraphs(xml) {
+  const line = (p) => plain([...p.matchAll(/<(?:a|w|m):t(?:\s[^>]*)?>([^<]*)<|<(?:a:br|w:br|w:tab)\b/g)].map((m) => m[1] ?? " ").join("")).replace(/\s+/g, " ").trim();
+  const rows = xml.replace(/<(a|w):tr[\s>][\s\S]*?<\/\1:tr>/g, (row, ns) => `<${ns}:p><${ns}:t>${[...row.matchAll(new RegExp(`<${ns}:tc[\\s>][\\s\\S]*?</${ns}:tc>`, "g"))].map((c) => line(c[0]).replace(/&/g, "&amp;").replace(/</g, "&lt;")).join(" | ")}</${ns}:t></${ns}:p>`);
+  return [...rows.matchAll(/<(a|w):p(?:\s[^>]*)?>[\s\S]*?<\/\1:p>/g)].map((m) => line(m[0])).filter(Boolean).join("\n");
+}
+function links(zip, part) {
+  const cutAt = part.lastIndexOf("/"), folder = part.slice(0, cutAt), rels = zip.read(`${folder}/_rels/${part.slice(cutAt + 1)}.rels`)?.toString("utf8") ?? "", out = /* @__PURE__ */ new Map();
+  for (const [tag] of rels.matchAll(/<Relationship\b[^>]*>/g)) {
+    const get = (k) => new RegExp(`\\b${k}="([^"]*)"`).exec(tag)?.[1] ?? "", target = plain(get("Target"));
+    if (get("TargetMode") === "External") continue;
+    const way = target.startsWith("/") ? [] : folder.split("/");
+    for (const step of target.split("/")) if (step === "..") way.pop();
+    else if (step && step !== ".") way.push(step);
+    out.set(get("Id"), { kind: get("Type").split("/").pop() ?? "", to: way.join("/") });
+  }
+  return out;
+}
+function chart(xml) {
+  const points = (s, tag) => [...(new RegExp(`<c:${tag}>[\\s\\S]*?</c:${tag}>`).exec(s)?.[0] ?? "").matchAll(/<c:v>([^<]*)<\/c:v>/g)].map((m) => plain(m[1]));
+  const series = [...xml.matchAll(/<c:ser>[\s\S]*?<\/c:ser>/g)].map(([s]) => {
+    const names = points(s, "cat").length ? points(s, "cat") : points(s, "xVal"), values = points(s, "val").length ? points(s, "val") : points(s, "yVal");
+    return `${points(s, "tx")[0] ?? "values"}: ${values.map((v, i) => names[i] ? `${names[i]} = ${v}` : v).join(", ")}`;
+  });
+  return series.length ? `[${/<c:(bar|line|pie|area|scatter|doughnut)Chart\b/.exec(xml)?.[1] ?? ""} chart] ${series.join("; ")}` : "";
+}
+async function readOffice(name, data, options) {
+  let zip;
+  try {
+    zip = unzip(data);
+  } catch {
+    throw new CannotRead(`${name} could not be opened. It may be damaged or not fully uploaded.`);
+  }
+  const read4 = (p) => zip.read(p)?.toString("utf8") ?? "";
+  const pictures = [];
+  const take = async (path, where2) => {
+    if (pictures.length >= 12 || !/\.(png|jpe?g|gif|webp|bmp)$/i.test(path)) return;
+    const raw = zip.read(path);
+    if (raw && raw.length > 6e3) await steady(raw, where2, options).then((p) => pictures.push(p), () => void 0);
+  };
+  if (zip.names.includes("ppt/presentation.xml")) {
+    const parts = [], deck = links(zip, "ppt/presentation.xml");
+    const slides = [...read4("ppt/presentation.xml").matchAll(/<p:sldId\b[^>]*\br:id="([^"]+)"/g)].map((m) => deck.get(m[1])?.to).filter((p) => Boolean(p));
+    for (const [i, path] of slides.entries()) {
+      const more = [];
+      for (const { kind, to } of links(zip, path).values()) {
+        if (kind === "notesSlide") {
+          const said = paragraphs(read4(to)).replace(/(^|\n)\d+$/, "").trim();
+          if (said) more.push(`Speaker notes: ${said}`);
+        } else if (kind === "chart") more.push(chart(read4(to)));
+        else if (kind === "diagramData") more.push(`[diagram] ${paragraphs(read4(to)).replace(/\n/g, " / ")}`);
+        else if (kind === "image") await take(to, `${name}, slide ${i + 1}`);
+      }
+      parts.push({ where: `slide ${i + 1}`, n: i + 1, text: [paragraphs(read4(path)), ...more].filter(Boolean).join("\n") });
+    }
+    return { name, kind: "slides", parts, pictures };
+  }
+  if (zip.names.includes("word/document.xml")) {
+    const parts = cut(paragraphs(read4("word/document.xml")));
+    for (const { kind, to } of links(zip, "word/document.xml").values()) if (kind === "image") await take(to, name);
+    return { name, kind: "document", parts, pictures };
+  }
+  if (zip.names.includes("xl/workbook.xml")) {
+    const shared = [...read4("xl/sharedStrings.xml").matchAll(/<si>([\s\S]*?)<\/si>/g)].map((m) => plain([...m[1].matchAll(/<t(?:\s[^>]*)?>([^<]*)</g)].map((t) => t[1]).join("")));
+    const book = links(zip, "xl/workbook.xml");
+    const parts = [...read4("xl/workbook.xml").matchAll(/<sheet\b[^>]*>/g)].map(([tag], i) => {
+      const rows = [...read4(book.get(/r:id="([^"]+)"/.exec(tag)?.[1] ?? "")?.to ?? "").matchAll(/<row\b[\s\S]*?<\/row>/g)].slice(0, 400).map(([row]) => [...row.matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)].map((c) => {
+        const v = /<v>([^<]*)<\/v>/.exec(c[2] ?? "")?.[1] ?? /<t[^>]*>([^<]*)</.exec(c[2] ?? "")?.[1] ?? "";
+        return /t="s"/.test(c[1]) ? shared[+v] ?? "" : plain(v);
+      }).join(" | "));
+      return { where: `sheet ${plain(/name="([^"]*)"/.exec(tag)?.[1] ?? String(i + 1))}`, n: i + 1, text: rows.filter((r) => r.replace(/[ |]/g, "")).join("\n") };
+    });
+    return { name, kind: "sheet", parts, pictures };
+  }
+  const chapters = zip.names.filter((n3) => /\.x?html?$/i.test(n3)).sort((a, b) => a.localeCompare(b, "en", { numeric: true }));
+  if (zip.names.includes("META-INF/container.xml") && chapters.length) return { name, kind: "book", parts: cut(chapters.map((c) => readHtml(read4(c)).text).filter(Boolean).join("\n\n")), pictures };
+  throw new CannotRead(`${name} is a zip or an unknown kind of file. Send the files inside it one by one.`);
+}
+function cut(text) {
+  const parts = [];
+  let now = "";
+  for (const p of text.replace(/\r\n?/g, "\n").split(/\n{2,}|\n(?=.{60})/)) {
+    if (now && now.length + p.length > 1800) {
+      parts.push(now);
+      now = "";
+    }
+    for (let rest2 = p; rest2; rest2 = rest2.slice(1800)) {
+      if (rest2.length > 1800) parts.push(rest2.slice(0, 1800));
+      else now += (now ? "\n" : "") + rest2;
+    }
+  }
+  if (now.trim()) parts.push(now);
+  return parts.map((t, i) => ({ where: `part ${i + 1}`, n: i + 1, text: t.trim() }));
+}
+function decode(data, type) {
+  if (data[0] === 255 && data[1] === 254) return new TextDecoder("utf-16le").decode(data);
+  if (data[0] === 254 && data[1] === 255) return new TextDecoder("utf-16be").decode(data);
+  if (data.subarray(0, 4e3).includes(0)) return void 0;
+  const said = /charset=["']?([\w-]+)/i.exec(type)?.[1] ?? /<meta[^>]+charset=["']?([\w-]+)/i.exec(data.toString("latin1", 0, 2e3))?.[1];
+  try {
+    return new TextDecoder(said ?? "utf-8", { fatal: !said }).decode(data);
+  } catch {
+    return new TextDecoder("windows-1252").decode(data);
+  }
+}
+function readHtml(html) {
+  const title = plain(/<title[^>]*>([\s\S]*?)<\/title>/i.exec(html)?.[1] ?? "").replace(/\s+/g, " ").trim().slice(0, 120);
+  const body = html.replace(/<!--[\s\S]*?-->/g, "").replace(/<(script|style|noscript|template|svg|nav|footer|form|aside|button|select)\b[\s\S]*?<\/\1>/gi, " ").replace(/<li\b[^>]*>\s*<a\b[^>]*\bhreflang=[^>]*>[\s\S]*?<\/li>/gi, " ");
+  const words2 = (s) => plain(s.replace(/<img\b[^>]*\balt="([^"]{4,})"[^>]*>/gi, " [picture: $1] ").replace(/<\/(td|th)>/gi, " | ").replace(/<li\b[^>]*>/gi, "\n- ").replace(/<h[1-6]\b[^>]*>/gi, "\n\n## ").replace(/<(br|\/?p|\/?div|\/?tr|\/h[1-6]|\/?section|\/?article|\/?ul|\/?ol|\/?table)\b[^>]*>/gi, "\n").replace(/<[^>]+>/g, "")).replace(/[^\S\n]+/g, " ").replace(/ ?\n ?/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+  const whole = words2(body), main = [...body.matchAll(/<(article|main)\b[\s\S]*?<\/\1>/gi)].map((m) => words2(m[0])).sort((a, b) => b.length - a.length)[0] ?? "";
+  return { title, text: main.length > whole.length * 0.25 ? main : whole };
+}
+async function fetchLink(link, options, hops = 0) {
+  let url;
+  try {
+    url = new URL(/^\w+:\/\//.test(link) ? link : `https://${link}`);
+  } catch {
+    throw new CannotRead(`${link} is not a link.`);
+  }
+  if (!/^https?:$/.test(url.protocol)) throw new CannotRead(`${link} is not a web link.`);
+  if (/(^|\.)(youtube\.com|youtu\.be|vimeo\.com|tiktok\.com)$/.test(url.hostname)) throw new CannotRead("A video cannot be watched. Paste its transcript, or say what it is about.");
+  const host = url.hostname.replace(/^\[|\]$/g, ""), closed = new CannotRead(`${url.hostname} is a private address, so its page cannot be opened.`);
+  if (!options.privateLinks && isIP(host) && isPrivate(host)) throw closed;
+  const answer = await new Promise((done, fail2) => {
+    const guarded = (name, how, tell) => lookup(name, { ...how, all: true }, (err, all) => {
+      if (err) return tell(err);
+      const open = options.privateLinks ? all : all.filter((a) => !isPrivate(a.address));
+      if (!open.length) return tell(closed);
+      return how.all ? tell(null, open) : tell(null, open[0].address, open[0].family);
+    });
+    const ask = (url.protocol === "https:" ? https : http).get(url, { lookup: guarded, timeout: 15e3, signal: options.signal, headers: { "user-agent": "Mozilla/5.0 (compatible; sketchpad/1.0)", accept: "text/html,application/pdf,image/*,*/*;q=0.5", "accept-encoding": "gzip, deflate, br" } }, (res) => {
+      const bits = [];
+      let size = 0;
+      res.on("data", (b) => {
+        size += b.length;
+        if (size > MOST) {
+          ask.destroy(new CannotRead(`${url.hostname} sent more than 40 MB.`));
+          return;
+        }
+        bits.push(b);
+      });
+      res.on("end", () => done({ status: res.statusCode ?? 0, headers: res.headers, data: Buffer.concat(bits) }));
+      res.on("error", fail2);
+    });
+    ask.on("timeout", () => ask.destroy(new CannotRead(`${url.hostname} took too long to answer.`)));
+    ask.on("error", (err) => fail2(err instanceof CannotRead || options.signal?.aborted ? err : new CannotRead(`${url.hostname} could not be reached. Check the link.`)));
+  });
+  if (answer.status >= 300 && answer.status < 400 && answer.headers.location) {
+    if (hops >= 5) throw new CannotRead(`${url.hostname} keeps sending the link elsewhere.`);
+    return fetchLink(new URL(answer.headers.location, url).href, options, hops + 1);
+  }
+  if (answer.status === 401 || answer.status === 403) throw new CannotRead(`${url.hostname} does not let its page be read (it may need signing in). Copy the text and paste it, or send a screenshot.`);
+  if (answer.status !== 200) throw new CannotRead(`${url.hostname} answered with error ${answer.status}. Check the link.`);
+  const packed = answer.headers["content-encoding"], cap = { maxOutputLength: MOST };
+  const data = packed === "gzip" ? gunzipSync(answer.data, cap) : packed === "br" ? brotliDecompressSync(answer.data, cap) : packed === "deflate" ? inflateSync(answer.data, cap) : answer.data;
+  return { name: decodeURIComponent(url.pathname.split("/").pop() || url.hostname), type: answer.headers["content-type"] ?? "", data };
+}
+async function choose(materials, question, { room = 6e4, pictures = 6 } = {}) {
+  const asked = new Set(words(question)), named = new Set([...question.matchAll(/(?:pages?|slides?|pg\.?|p\.|sheet|पृष्ठ|पेज|स्लाइड|página|seite)\s*(?:no\.?\s*|number\s*|#)?(\d{1,4})(?:\s*(?:-|–|to|and|&|,)\s*(\d{1,4}))?/gi)].flatMap((m) => {
+    const a = +m[1], b = m[2] ? +m[2] : a;
+    return b > a && b - a < 12 ? [...Array(b - a + 1)].map((_, i) => a + i) : [a, b];
+  }));
+  const all = materials.flatMap((m) => m.parts.map((p) => ({ m, p, bag: words(p.text), score: 0 }))), seenIn = /* @__PURE__ */ new Map();
+  for (const a of all) for (const w of new Set(a.bag)) if (asked.has(w)) seenIn.set(w, (seenIn.get(w) ?? 0) + 1);
+  for (const a of all) {
+    const count = /* @__PURE__ */ new Map();
+    for (const w of a.bag) if (asked.has(w)) count.set(w, (count.get(w) ?? 0) + 1);
+    for (const [w, c] of count) a.score += Math.log(1 + all.length / seenIn.get(w)) * (c / (c + 1.2));
+    if (named.has(a.p.n) && /page|slide|sheet/.test(a.p.where)) a.score += 1e3;
+  }
+  const size = (a) => a.p.text.length + 40, kept2 = /* @__PURE__ */ new Set();
+  let used = 0;
+  const keep = (a, limit) => {
+    if (a && !kept2.has(a) && used + size(a) <= limit) {
+      kept2.add(a);
+      used += size(a);
+    }
+  };
+  if (all.reduce((sum, a) => sum + size(a), 0) <= room) all.forEach((a) => kept2.add(a));
+  else {
+    const best = all.filter((a) => a.score > 0).sort((a, b) => b.score - a.score);
+    if (best[0] && size(best[0]) > room) best[0].p = { ...best[0].p, text: best[0].p.text.slice(0, Math.max(200, room - 40)) };
+    for (const a of best) keep(a, a === best[0] || a.score >= 1e3 ? room : room * 0.75);
+    for (const m of materials) keep(all.find((a) => a.m === m), room);
+    for (let step = Math.max(1, Math.floor(all.length / 24)); step >= 1; step = step > 1 ? Math.floor(step / 2) : 0) for (let i = 0; i < all.length; i += step) keep(all[i], room);
+  }
+  const text = materials.map((m) => {
+    const mine = all.filter((a) => a.m === m && kept2.has(a) && a.p.text);
+    return mine.length ? `### ${m.name} (${m.kind})
+${mine.map((a) => `[${a.p.where}]
+${a.p.text}`).join("\n\n")}` : m.pictures.length || m.photograph ? `### ${m.name} (${m.kind}): shown as pictures` : "";
+  }).filter(Boolean).join("\n\n");
+  const left = materials.flatMap((m) => {
+    const mine = all.filter((a) => a.m === m), has = mine.filter((a) => kept2.has(a)).length;
+    return mine.length > has ? [`${m.name}: read ${has} of ${mine.length} ${/page|slide|sheet/.exec(mine[0].p.where)?.[0] ?? "part"}s, the ones closest to the question`] : [];
+  });
+  const seen = materials.filter((m) => m.kind === "picture").flatMap((m) => m.pictures);
+  for (const m of materials) if (m.photograph) {
+    const mine = all.filter((a) => a.m === m), byNumber = mine.filter((a) => a.score >= 1e3), scans = mine.filter((a) => a.p.text.length < 40), near = mine.filter((a) => a.score > 0).sort((a, b) => b.score - a.score).slice(0, 2);
+    const want = [...new Set([...byNumber, ...mine.length <= 3 ? mine : [], ...scans, ...near].map((a) => a.p.n))].slice(0, Math.max(0, pictures - seen.length)).sort((a, b) => a - b);
+    seen.push(...await m.photograph(want));
+    if (scans.length > want.length) left.push(`${m.name}: ${scans.length} pages are scans; only pages ${want.join(", ")} were looked at. Ask about a page by its number to have it read.`);
+  }
+  const inside2 = materials.filter((m) => m.kind !== "picture").flatMap((m) => m.pictures.map((p) => ({ p, score: all.find((a) => a.m === m && p.where.endsWith(`, ${a.p.where}`))?.score ?? 0 }))).sort((a, b) => b.score - a.score).map((x) => x.p);
+  return { text, pictures: [...seen, ...inside2].slice(0, pictures), left };
+}
+var CannotRead, MOST, LONGEST_SIDE, need, pdfFolder, reader, pdfReader, NAMED, plain, PRIVATE, isPrivate, words;
+var init_sources = __esm({
+  "src/sources.ts"() {
+    CannotRead = class extends Error {
+    };
+    MOST = 40 * 1024 * 1024;
+    LONGEST_SIDE = 1568;
+    need = createRequire(import.meta.url);
+    pdfFolder = () => {
+      try {
+        return dirname2(need.resolve("pdfjs-dist/package.json"));
+      } catch {
+        throw new CannotRead('PDF files need the package pdfjs-dist. Run "npm install" in the sketchpad folder once.');
+      }
+    };
+    pdfReader = (folder) => reader ??= (async () => {
+      const { warn, log } = console, quiet = (say) => (...what2) => {
+        if (!/@napi-rs\/canvas|polyfill/.test(String(what2[0]))) say(...what2);
+      };
+      console.warn = quiet(warn);
+      console.log = quiet(log);
+      try {
+        return await import(pathToFileURL4(join(folder, "legacy/build/pdf.mjs")).href);
+      } finally {
+        console.warn = warn;
+        console.log = log;
+      }
+    })();
+    NAMED = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", mdash: "\u2014", ndash: "\u2013", hellip: "\u2026", rsquo: "\u2019", lsquo: "\u2018", ldquo: "\u201C", rdquo: "\u201D", times: "\xD7", deg: "\xB0", middot: "\xB7", bull: "\u2022" };
+    plain = (s) => s.replace(/&(#x[\da-f]+|#\d+|\w+);/gi, (all, e) => {
+      try {
+        return e[0] === "#" ? String.fromCodePoint(/^#x/i.test(e) ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10)) : NAMED[e.toLowerCase()] ?? all;
+      } catch {
+        return "";
+      }
+    });
+    PRIVATE = new BlockList();
+    for (const [net, bits] of [["0.0.0.0", 8], ["10.0.0.0", 8], ["100.64.0.0", 10], ["127.0.0.0", 8], ["169.254.0.0", 16], ["172.16.0.0", 12], ["192.0.0.0", 24], ["192.168.0.0", 16], ["198.18.0.0", 15], ["224.0.0.0", 3]]) PRIVATE.addSubnet(net, bits, "ipv4");
+    for (const [net, bits] of [["::", 128], ["::1", 128], ["64:ff9b::", 96], ["fc00::", 7], ["fe80::", 10], ["ff00::", 8]]) PRIVATE.addSubnet(net, bits, "ipv6");
+    isPrivate = (ip) => {
+      const v4 = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(ip)?.[1];
+      return v4 ? isPrivate(v4) : PRIVATE.check(ip, isIP(ip) === 6 ? "ipv6" : "ipv4");
+    };
+    words = (s) => s.toLowerCase().match(/[\p{L}\p{M}\p{N}]{2,}/gu) ?? [];
+  }
+});
+
+// scripts/ingest.mjs
+var ingest_exports = {};
+__export(ingest_exports, {
+  YOUTUBE_RE: () => YOUTUBE_RE,
+  extractYoutubeId: () => extractYoutubeId,
+  formatTimestamp: () => formatTimestamp,
+  ingestSources: () => ingestSources,
+  ingestYoutube: () => ingestYoutube,
+  isYoutubeUrl: () => isYoutubeUrl
+});
+import { spawn } from "node:child_process";
+import { existsSync, mkdirSync as mkdirSync2, readdirSync, readFileSync as readFileSync4, statSync, writeFileSync as writeFileSync2 } from "node:fs";
+import { basename as basename2, extname, join as join2, resolve as resolve2 } from "node:path";
+function formatTimestamp(ms) {
+  const total = Math.max(0, Math.floor((Number(ms) || 0) / 1e3));
+  const h = Math.floor(total / 3600);
+  const m = Math.floor(total % 3600 / 60);
+  const s = total % 60;
+  const pad = (x) => String(x).padStart(2, "0");
+  return h > 0 ? `${pad(h)}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
+}
+function runPythonHelper(mode, arg, timeoutMs = 45e3) {
+  const helper = resolve2(import.meta.dirname, "ingest_helper.py");
+  return new Promise((done) => {
+    let settled = false;
+    const finish = (val) => {
+      if (!settled) {
+        settled = true;
+        done(val);
+      }
+    };
+    const child = spawn("python", [helper, mode, arg], { stdio: ["ignore", "pipe", "pipe"] });
+    let stdout = "";
+    const timer = setTimeout(() => {
+      try {
+        child.kill();
+      } catch {
+      }
+      finish(null);
+    }, timeoutMs);
+    timer.unref?.();
+    child.stdout.on("data", (b) => {
+      stdout += String(b);
+    });
+    child.on("error", () => {
+      clearTimeout(timer);
+      finish(null);
+    });
+    child.on("close", () => {
+      clearTimeout(timer);
+      try {
+        const parsed = JSON.parse(stdout.trim());
+        finish(parsed?.ok ? parsed : null);
+      } catch {
+        finish(null);
+      }
+    });
+  });
+}
+async function fetchYoutubeViaInnerTube(videoId) {
+  const { Innertube } = await import("youtubei.js");
+  const yt = await Innertube.create({ retrieve_player: false });
+  const info = await yt.getInfo(videoId);
+  const title = info?.basic_info?.title || `YouTube ${videoId}`;
+  const durationSec = Number(info?.basic_info?.duration || 0);
+  const chapters = (info?.player_overlays?.decorated_player_bar?.player_bar?.markers_map || []).flatMap((m) => m?.value?.chapters || []).map((c) => ({ title: String(c?.title?.toString?.() || c?.title || "").trim(), startMs: Number(c?.time_range_start_millis || 0) })).filter((c) => c.title);
+  const tr = await info.getTranscript();
+  const rawSegs = tr?.transcript?.content?.body?.initial_segments || [];
+  const segments = rawSegs.filter((s) => s?.snippet?.text).map((s) => ({
+    startMs: Number(s.start_ms || 0),
+    durationMs: Math.max(0, Number(s.end_ms || s.start_ms || 0) - Number(s.start_ms || 0)),
+    text: String(s.snippet.text).replace(/\s+/g, " ").trim()
+  })).filter((s) => s.text);
+  if (!segments.length) throw new Error("InnerTube returned no transcript segments");
+  return { videoId, title, durationSec, chapters, segments, source: "youtubei.js" };
+}
+async function fetchYoutubeViaWatchPage(videoId) {
+  const res = await fetch(`https://www.youtube.com/watch?v=${videoId}`, {
+    headers: { "user-agent": "Mozilla/5.0 (compatible; Pencil/2.0)", "accept-language": "en-US,en;q=0.9" },
+    signal: AbortSignal.timeout(15e3)
+  });
+  if (!res.ok) throw new Error(`YouTube HTTP ${res.status}`);
+  const html = await res.text();
+  const title = decodeXmlEntities(/<title>([^<]+)<\/title>/i.exec(html)?.[1]?.replace(/\s*-\s*YouTube$/i, "") || `YouTube ${videoId}`);
+  const marker = "ytInitialPlayerResponse = ";
+  const at = html.indexOf(marker);
+  if (at < 0) throw new Error("No player response found");
+  const end = html.indexOf(";</script>", at);
+  const jsonText = html.slice(at + marker.length, end > at ? end : void 0);
+  const pr = JSON.parse(jsonText.slice(0, jsonText.lastIndexOf("}") + 1));
+  const tracks = pr?.captions?.playerCaptionsTracklistRenderer?.captionTracks || [];
+  if (!tracks.length) throw new Error("No caption tracks available for this video");
+  const chosen = tracks.find((t) => /^en/i.test(t.languageCode || "")) || tracks[0];
+  const xmlRes = await fetch(chosen.baseUrl, { signal: AbortSignal.timeout(15e3) });
+  const xml = await xmlRes.text();
+  const segments = [...xml.matchAll(/<text\b[^>]*start="([^"]+)"(?:\s+dur="([^"]+)")?[^>]*>([\s\S]*?)<\/text>/gi)].map((m) => ({
+    startMs: Math.round(parseFloat(m[1]) * 1e3),
+    durationMs: Math.round(parseFloat(m[2] || "0") * 1e3),
+    text: decodeXmlEntities(m[3])
+  })).filter((s) => s.text);
+  if (!segments.length) throw new Error("Empty caption XML");
+  const durationSec = Number(pr?.videoDetails?.lengthSeconds || 0);
+  return { videoId, title, durationSec, chapters: [], segments, source: "watch-page-xml" };
+}
+async function ingestYoutube(urlOrId) {
+  const videoId = extractYoutubeId(urlOrId);
+  if (!videoId) throw new Error(`Not a valid YouTube URL or video ID: ${urlOrId}`);
+  const errs = [];
+  try {
+    return await fetchYoutubeViaInnerTube(videoId);
+  } catch (e) {
+    errs.push(`youtubei.js: ${e.message}`);
+  }
+  try {
+    return await fetchYoutubeViaWatchPage(videoId);
+  } catch (e) {
+    errs.push(`watch-page: ${e.message}`);
+  }
+  const py = await runPythonHelper("youtube", videoId);
+  if (py?.segments?.length) {
+    return { videoId, title: `YouTube ${videoId}`, durationSec: 0, chapters: [], segments: py.segments, source: "python-youtube-transcript-api" };
+  }
+  throw new Error(`Could not fetch YouTube transcript (${errs.join("; ")}). Tip: if your host LLM can watch videos natively, analyze it directly and pass --notes brief.md.`);
+}
+async function ingestSources(inputs, { assetsDir, page } = {}) {
+  const items = [];
+  const expanded = [];
+  for (const raw of inputs) {
+    if (/^https?:\/\//i.test(raw)) {
+      expanded.push(raw);
+      continue;
+    }
+    const abs = resolve2(raw);
+    if (!existsSync(abs)) continue;
+    if (statSync(abs).isDirectory()) {
+      for (const entry of readdirSync(abs)) {
+        const child = join2(abs, entry);
+        if (statSync(child).isFile() && /\.(pdf|pptx|docx|xlsx|epub|html?|md|txt|csv|png|jpe?g|webp)$/i.test(entry)) {
+          expanded.push(child);
+        }
+      }
+    } else {
+      expanded.push(abs);
+    }
+  }
+  for (const input of expanded) {
+    if (isYoutubeUrl(input)) {
+      const yt = await ingestYoutube(input);
+      items.push({
+        name: yt.title,
+        kind: "youtube",
+        url: input,
+        durationSec: yt.durationSec,
+        chapters: yt.chapters,
+        segments: yt.segments,
+        parts: yt.segments.map((s, i) => ({
+          n: i + 1,
+          where: formatTimestamp(s.startMs),
+          startMs: s.startMs,
+          text: s.text
+        })),
+        assets: []
+      });
+      continue;
+    }
+    const isUrl = /^https?:\/\//i.test(input);
+    const ext = isUrl ? "" : extname(input).toLowerCase();
+    if (!isUrl && /\.(md|txt|csv|json|xml|rst)$/i.test(ext)) {
+      const text = readFileSync4(input, "utf8");
+      items.push({
+        name: basename2(input),
+        kind: "text",
+        path: input,
+        parts: splitTextSections(text),
+        assets: []
+      });
+      continue;
+    }
+    try {
+      const { readSource: readSource2 } = await Promise.resolve().then(() => (init_sources(), sources_exports));
+      const src = isUrl ? { url: input } : { name: basename2(input), data: readFileSync4(input) };
+      const noopPage = async () => {
+        throw new Error("no browser");
+      };
+      const mat = await readSource2(src, { page: page ?? noopPage });
+      const savedAssets = [];
+      if (assetsDir && mat.pictures?.length) {
+        mkdirSync2(assetsDir, { recursive: true });
+        mat.pictures.forEach((pic, idx) => {
+          const file = join2(assetsDir, `${basename2(input).replace(/[^\w.-]/g, "_")}-${idx + 1}.jpg`);
+          writeFileSync2(file, pic.data);
+          savedAssets.push({ path: file, where: pic.where });
+        });
+      }
+      items.push({
+        name: mat.name,
+        kind: mat.kind,
+        path: isUrl ? void 0 : input,
+        url: isUrl ? input : void 0,
+        parts: mat.parts,
+        assets: savedAssets
+      });
+    } catch (err) {
+      if (!isUrl) {
+        const md = await runPythonHelper("markitdown", input);
+        if (md?.text?.trim()) {
+          items.push({
+            name: md.title || basename2(input),
+            kind: "document",
+            path: input,
+            parts: splitTextSections(md.text),
+            assets: []
+          });
+          continue;
+        }
+      }
+      items.push({
+        name: isUrl ? input : basename2(input),
+        kind: "error",
+        error: err instanceof Error ? err.message : String(err),
+        parts: [],
+        assets: []
+      });
+    }
+  }
+  return items;
+}
+function splitTextSections(text) {
+  const clean2 = String(text || "").replace(/\r\n?/g, "\n");
+  const lines2 = clean2.split("\n");
+  const parts = [];
+  let heading = "section 1";
+  let buf = [];
+  let n3 = 0;
+  const flush = () => {
+    const body = buf.join("\n").trim();
+    if (!body) return;
+    n3++;
+    parts.push({ n: n3, where: heading, text: body });
+    buf = [];
+  };
+  for (const line of lines2) {
+    const hm = /^#{1,3}\s+(.+)/.exec(line);
+    if (hm) {
+      if (buf.join("\n").trim().length > 0) flush();
+      heading = hm[1].trim();
+    } else if (buf.join("\n").length > 4e3 && !line.trim()) {
+      flush();
+      heading = `section ${n3 + 1}`;
+    }
+    buf.push(line);
+  }
+  flush();
+  return parts;
+}
+var YOUTUBE_RE, isYoutubeUrl, extractYoutubeId, decodeXmlEntities;
+var init_ingest = __esm({
+  "scripts/ingest.mjs"() {
+    YOUTUBE_RE = /(?:youtube\.com\/(?:watch\?[^\s]*v=|shorts\/|live\/|embed\/)|youtu\.be\/)([A-Za-z0-9_-]{11})/i;
+    isYoutubeUrl = (s) => YOUTUBE_RE.test(String(s || ""));
+    extractYoutubeId = (s) => YOUTUBE_RE.exec(String(s || ""))?.[1] ?? "";
+    decodeXmlEntities = (s) => String(s || "").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(Number(d))).replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(parseInt(h, 16))).replace(/\s+/g, " ").trim();
   }
 });
 
@@ -3503,7 +3765,7 @@ __export(draw_exports, {
   sceneOf: () => sceneOf,
   sceneText: () => sceneText
 });
-import { readFileSync as readFileSync4 } from "node:fs";
+import { readFileSync as readFileSync5 } from "node:fs";
 function lessonSystem(scenes) {
   const one = scenes === 1;
   return `You are a teacher who explains by DRAWING. ${one ? "A student in the middle of a lesson asks a question. You answer it with ONE drawing on a fresh sheet of paper, drawn" : "The student watches a sheet of paper while you talk: your marker draws the thing itself,"} part by part, in step with your voice. Nothing is written on the paper except tiny labels; all the explaining is spoken.
@@ -3542,7 +3804,7 @@ ${PAPER}`;
 function handFont() {
   if (hand === void 0) {
     try {
-      hand = readFileSync4(new URL("./runtime/hand.woff2", import.meta.url)).toString("base64");
+      hand = readFileSync5(new URL("./runtime/hand.woff2", import.meta.url)).toString("base64");
     } catch {
       hand = "";
     }
@@ -3643,7 +3905,7 @@ var init_draw = __esm({
     planOf = (text) => /<lesson[^>]*>([\s\S]*?)<scene\b/.exec(text)?.[1]?.replace(/<\/?\w+>/g, "").replace(/\n{2,}/g, "\n").trim() ?? "";
     sourceIn = (text) => /<svg[\s\S]*(?:<\/svg>|$)/.exec(text)?.[0] ?? "";
     svgIn = (source, says) => source ? tidy(source, says) : "";
-    CHECK = readFileSync4(new URL("./check.html", import.meta.url), "utf8");
+    CHECK = readFileSync5(new URL("./check.html", import.meta.url), "utf8");
     sceneText = (scene) => `<scene>
 ${scene.say.map((s) => `<say>${s}</say>`).join("\n")}
 ${scene.source}
@@ -3789,7 +4051,7 @@ var page3d_exports = {};
 __export(page3d_exports, {
   modelPage: () => modelPage
 });
-import { readFileSync as readFileSync5 } from "node:fs";
+import { readFileSync as readFileSync6 } from "node:fs";
 function modelPage(written, mode = "play", startStep = 0) {
   const code = runnable(cleanScene(written)), refused = refusal(code);
   if (refused) throw new Error(refused);
@@ -3800,7 +4062,7 @@ var read2, safe, frame;
 var init_page3d = __esm({
   "kits/3d/page3d.ts"() {
     init_brief3d();
-    read2 = (p) => readFileSync5(new URL(p, import.meta.url), "utf8");
+    read2 = (p) => readFileSync6(new URL(p, import.meta.url), "utf8");
     safe = (s) => s.replace(/<\/script/gi, "<\\/script");
   }
 });
@@ -3814,7 +4076,7 @@ __export(neural_tts_exports, {
   synthesizeSentence: () => synthesizeSentence
 });
 import { spawn as spawn2 } from "node:child_process";
-import { existsSync as existsSync2, mkdtempSync, readFileSync as readFileSync6, rmSync } from "node:fs";
+import { existsSync as existsSync2, mkdtempSync, readFileSync as readFileSync7, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join as join3 } from "node:path";
 function pickVoiceForLanguage(language = "en", override) {
@@ -3927,7 +4189,7 @@ async function synthesizeViaPython(text, voice, opts) {
     if (r.code !== 0 || !existsSync2(outMp3)) {
       throw new Error(`Python edge-tts failed (${r.code}): ${(r.stderr || r.stdout).trim().slice(0, 240)}`);
     }
-    const data = readFileSync6(outMp3);
+    const data = readFileSync7(outMp3);
     if (!data.length) throw new Error("Python edge-tts wrote empty audio");
     let meta = {};
     try {
@@ -3948,11 +4210,11 @@ async function maybeTranscode(sound, bitrate) {
   const inFile = join3(dir, "in.mp3");
   const outFile = join3(dir, "out.mp3");
   try {
-    const { writeFileSync: writeFileSync5 } = await import("node:fs");
-    writeFileSync5(inFile, sound.data);
+    const { writeFileSync: writeFileSync6 } = await import("node:fs");
+    writeFileSync6(inFile, sound.data);
     const r = await spawnCollect("ffmpeg", ["-y", "-loglevel", "error", "-i", inFile, "-ac", "1", "-ar", "24000", "-b:a", bitrate, outFile], 15e3);
     if (r.code === 0 && existsSync2(outFile)) {
-      const data = readFileSync6(outFile);
+      const data = readFileSync7(outFile);
       if (data.length > 0 && data.length < sound.data.length) return { ...sound, data };
     }
   } catch {
@@ -4078,7 +4340,7 @@ var page_exports = {};
 __export(page_exports, {
   lessonPage: () => lessonPage
 });
-import { existsSync as existsSync3, readFileSync as readFileSync7 } from "node:fs";
+import { existsSync as existsSync3, readFileSync as readFileSync8 } from "node:fs";
 function lessonPage(lesson, pageOptions = {}) {
   const all = Array.isArray(lesson) ? lesson : [lesson];
   const baseCss = read3("sketchpad.css").toString("utf8").replace("./hand.woff2", () => `data:font/woff2;base64,${read3("hand.woff2").toString("base64")}`);
@@ -4086,6 +4348,7 @@ function lessonPage(lesson, pageOptions = {}) {
   const js = stripExport(read3("sketchpad.js").toString("utf8"));
   const voiceJs = stripExport(read3("voice-engine.js").toString("utf8"));
   const mbJs = existsSync3(new URL("../player/vendor/mediabunny.min.js", import.meta.url)) ? read3("vendor/mediabunny.min.js").toString("utf8").replace(/<\/script/gi, "<\\/script") : "";
+  const exportAudioJs = existsSync3(new URL("../player/export-audio.js", import.meta.url)) ? stripExport(read3("export-audio.js").toString("utf8")) : "";
   const exportJs = stripExport(read3("export-mp4.js").toString("utf8"));
   const enhanceJs = stripExport(read3("enhancements.js").toString("utf8"));
   const data = JSON.stringify(all.map((one) => ({ ...one, parts: one.parts.map((p) => p.kind === "drawing" ? { ...p, picture: "" } : p) }))).replace(/</g, "\\u003c").replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029");
@@ -4099,6 +4362,7 @@ html,body{margin:0;height:100%}#pad{height:100vh;height:100dvh}</style></head>
 <body><main id="pad"></main>${mbJs ? `<script>${mbJs}</script>` : ""}<script type="module">
 ${js}
 ${voiceJs}
+${exportAudioJs}
 ${exportJs}
 ${enhanceJs}
 const __opts = ${optsJson};
@@ -4107,15 +4371,16 @@ const __voice = createVoiceEngine({ offlineTts: __opts.offlineTts });
 let __ext = null;
 window.pad = mountSketchpad(__host, { voiceEngine: __voice, onSentence: () => __ext?.refreshChapters?.() });
 window.__pencilExportMp4 = exportLessonToMp4;
+window.__pencilExportAudio = typeof exportLessonAudio === 'function' ? exportLessonAudio : null;
 for (const lesson of ${data}) window.pad.load(lesson);
-__ext = enhanceSketchpad(window.pad, __host, { captions: __opts.captions, exportMp4: exportLessonToMp4 });
+__ext = enhanceSketchpad(window.pad, __host, { captions: __opts.captions, exportMp4: exportLessonToMp4, exportAudio: window.__pencilExportAudio });
 __ext?.refreshChapters?.();
 </script></body></html>`;
 }
 var read3, stripExport;
 var init_page = __esm({
   "src/page.ts"() {
-    read3 = (name) => readFileSync7(new URL(`../player/${name}`, import.meta.url));
+    read3 = (name) => readFileSync8(new URL(`../player/${name}`, import.meta.url));
     stripExport = (js) => js.replace(/^export\s+/gm, "").replace(/<\/script/gi, "<\\/script");
   }
 });
@@ -4128,16 +4393,16 @@ __export(chapter_pipeline_exports, {
   planProject: () => planProject,
   stitchProject: () => stitchProject
 });
-import { existsSync as existsSync4, mkdirSync as mkdirSync2, readFileSync as readFileSync8, renameSync, writeFileSync as writeFileSync2 } from "node:fs";
-import { basename as basename2, extname as extname2, join as join4, resolve as resolve2 } from "node:path";
+import { existsSync as existsSync4, mkdirSync as mkdirSync3, readFileSync as readFileSync9, renameSync, writeFileSync as writeFileSync3 } from "node:fs";
+import { basename as basename3, extname as extname2, join as join4, resolve as resolve3 } from "node:path";
 function writeJsonAtomic(path, data) {
   const tmp = `${path}.${process.pid}.tmp`;
-  mkdirSync2(resolve2(path, ".."), { recursive: true });
-  writeFileSync2(tmp, JSON.stringify(data, null, 2));
+  mkdirSync3(resolve3(path, ".."), { recursive: true });
+  writeFileSync3(tmp, JSON.stringify(data, null, 2));
   renameSync(tmp, path);
 }
 function readJson(path) {
-  return JSON.parse(readFileSync8(path, "utf8"));
+  return JSON.parse(readFileSync9(path, "utf8"));
 }
 function extractRecurringTerms(chapters, limit = 16) {
   const counts = /* @__PURE__ */ new Map();
@@ -4246,9 +4511,9 @@ ${p.text}`);
   return chapters;
 }
 async function planProject({ sources = [], notesPath = "", projectDir, language = "en", chapterMinutes = 8, maxChars = 9e3, title = "", page } = {}) {
-  const dir = resolve2(projectDir);
+  const dir = resolve3(projectDir);
   const assetsDir = join4(dir, "assets");
-  mkdirSync2(join4(dir, "chapters"), { recursive: true });
+  mkdirSync3(join4(dir, "chapters"), { recursive: true });
   const allInputs = [...sources];
   if (notesPath && existsSync4(notesPath)) allInputs.unshift(notesPath);
   if (!allInputs.length) throw new Error("plan requires at least one source or --notes file.");
@@ -4281,7 +4546,7 @@ async function planProject({ sources = [], notesPath = "", projectDir, language 
   return { dir, manifest, chapters, visualBible, errors };
 }
 async function buildChapter({ projectDir, chapterRef, inputPath, language, tts = "auto", browser } = {}) {
-  const dir = resolve2(projectDir);
+  const dir = resolve3(projectDir);
   const manifestPath = join4(dir, "project_manifest.json");
   const biblePath = join4(dir, "visual_bible.json");
   if (!existsSync4(manifestPath)) throw new Error(`No project_manifest.json in ${dir}. Run "plan" first.`);
@@ -4296,7 +4561,7 @@ async function buildChapter({ projectDir, chapterRef, inputPath, language, tts =
     chEntry = manifest.chapters.find((c) => c.id === id);
     if (!chEntry) throw new Error(`Chapter ${chapterRef} not found in manifest (1..${manifest.totalChapters}).`);
   }
-  const raw = readFileSync8(resolve2(inputPath), "utf8");
+  const raw = readFileSync9(resolve3(inputPath), "utf8");
   const lang = language || manifest.language || "en";
   const is3d = extname2(inputPath).toLowerCase() === ".js" || !/<(scene|svg|say)\b/i.test(raw) && /api\.steps\s*\(/.test(raw);
   const { checkDocument: checkDocument2, sceneOf: sceneOf2 } = await Promise.resolve().then(() => (init_draw(), draw_exports));
@@ -4312,7 +4577,7 @@ async function buildChapter({ projectDir, chapterRef, inputPath, language, tts =
       bible.parts[m[2]] = m[0];
     }
     const bodies = [...raw.matchAll(/<scene\b[^>]*>([\s\S]*?)<\/scene>/gi)].map((m) => m[1]);
-    if (!bodies.length) throw new Error(`Chapter file ${basename2(inputPath)} contains no <scene>...</scene>.`);
+    if (!bodies.length) throw new Error(`Chapter file ${basename3(inputPath)} contains no <scene>...</scene>.`);
     const drawn = [...earlierPartsXml];
     const scenes = bodies.map((b) => {
       const s = sceneOf2(b, drawn);
@@ -4353,7 +4618,7 @@ async function buildChapter({ projectDir, chapterRef, inputPath, language, tts =
   return { done: false, chapter: chEntry, qaPass, timingReports, compiledPath: join4(dir, "chapters", `ch_${padId}.compiled.json`) };
 }
 function getProjectStatus(projectDir) {
-  const dir = resolve2(projectDir);
+  const dir = resolve3(projectDir);
   const manifest = readJson(join4(dir, "project_manifest.json"));
   for (const ch of manifest.chapters) {
     const stPath = join4(dir, "chapters", `ch_${String(ch.id).padStart(2, "0")}.status.json`);
@@ -4368,7 +4633,7 @@ function getProjectStatus(projectDir) {
   return { manifest, completed, total: manifest.totalChapters, next };
 }
 async function stitchProject({ projectDir, outHtml, captions } = {}) {
-  const dir = resolve2(projectDir);
+  const dir = resolve3(projectDir);
   const status = getProjectStatus(dir);
   const lessons = [];
   for (const ch of status.manifest.chapters) {
@@ -4380,9 +4645,9 @@ async function stitchProject({ projectDir, outHtml, captions } = {}) {
   if (!lessons.length) throw new Error(`No built chapters found in ${dir}.`);
   const { lessonPage: lessonPage2 } = await Promise.resolve().then(() => (init_page(), page_exports));
   const html = lessonPage2(lessons, { captions });
-  const target = resolve2(outHtml);
-  mkdirSync2(resolve2(target, ".."), { recursive: true });
-  writeFileSync2(target, html);
+  const target = resolve3(outHtml);
+  mkdirSync3(resolve3(target, ".."), { recursive: true });
+  writeFileSync3(target, html);
   return { path: target, chaptersStitched: lessons.length, totalChapters: status.total };
 }
 var PALETTE, STOP;
@@ -4402,11 +4667,11 @@ __export(cli_export_mp4_exports, {
   exportHtmlToMp4: () => exportHtmlToMp4
 });
 import { spawn as spawn3 } from "node:child_process";
-import { existsSync as existsSync5, mkdirSync as mkdirSync3, mkdtempSync as mkdtempSync2, readFileSync as readFileSync9, rmSync as rmSync2, writeFileSync as writeFileSync3 } from "node:fs";
+import { existsSync as existsSync5, mkdirSync as mkdirSync4, mkdtempSync as mkdtempSync2, readFileSync as readFileSync10, rmSync as rmSync2, writeFileSync as writeFileSync4 } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir as tmpdir2 } from "node:os";
-import { dirname as dirname2, join as join5, resolve as resolve3 } from "node:path";
-import { pathToFileURL as pathToFileURL4 } from "node:url";
+import { dirname as dirname3, join as join5, resolve as resolve4 } from "node:path";
+import { pathToFileURL as pathToFileURL5 } from "node:url";
 function runFfmpeg(args) {
   return new Promise((done, reject) => {
     const child = spawn3("ffmpeg", args, { stdio: ["ignore", "ignore", "pipe"] });
@@ -4445,7 +4710,7 @@ async function openSecurePage(html, width = 1280, height = 720) {
   let wsUrl;
   for (const end = Date.now() + 2e4; !wsUrl && Date.now() < end; await wait(100)) {
     try {
-      const [p, at] = readFileSync9(join5(profile, "DevToolsActivePort"), "utf8").trim().split(/\r?\n/);
+      const [p, at] = readFileSync10(join5(profile, "DevToolsActivePort"), "utf8").trim().split(/\r?\n/);
       wsUrl = `ws://127.0.0.1:${p}${at}`;
     } catch {
     }
@@ -4531,9 +4796,9 @@ async function exportHtmlToMp4(htmlPath, outMp4, options = {}) {
   const fps = Math.max(15, Math.min(60, Number(options.fps) || 30));
   const captions = options.captions !== false;
   const voice = options.voice !== false;
-  const html = readFileSync9(resolve3(htmlPath), "utf8");
-  const target = resolve3(outMp4);
-  mkdirSync3(dirname2(target), { recursive: true });
+  const html = readFileSync10(resolve4(htmlPath), "utf8");
+  const target = resolve4(outMp4);
+  mkdirSync4(dirname3(target), { recursive: true });
   const page = await openSecurePage(html, aspect === "9:16" ? 720 : 1280, aspect === "9:16" ? 1280 : 720);
   try {
     await page.ready('Boolean(window.pad && typeof window.__pencilExportMp4 === "function")', 2e4);
@@ -4554,11 +4819,11 @@ async function exportHtmlToMp4(htmlPath, outMp4, options = {}) {
     })()`, 42e4);
     const rawBuf = Buffer.from(res.base64, "base64");
     if (res.mime.includes("mp4")) {
-      writeFileSync3(target, rawBuf);
+      writeFileSync4(target, rawBuf);
     } else {
       const dir = mkdtempSync2(join5(tmpdir2(), "pencil-mp4-"));
       const tmpIn = join5(dir, "in.webm");
-      writeFileSync3(tmpIn, rawBuf);
+      writeFileSync4(tmpIn, rawBuf);
       try {
         await runFfmpeg(["-y", "-loglevel", "error", "-i", tmpIn, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-movflags", "+faststart", target]);
       } finally {
@@ -4586,7 +4851,7 @@ var init_cli_export_mp4 = __esm({
       "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
     ];
     wait = (ms) => new Promise((r) => setTimeout(r, ms));
-    if (process.argv[1] && import.meta.url === pathToFileURL4(process.argv[1]).href) {
+    if (process.argv[1] && import.meta.url === pathToFileURL5(process.argv[1]).href) {
       const [inHtml, outMp4, ...flags] = process.argv.slice(2);
       if (!inHtml || !outMp4) {
         console.error("Usage: node scripts/cli-export-mp4.mjs <lesson.html> <out.mp4> [--aspect 16:9|9:16] [--fps 30] [--captions on|off] [--voice on|off]");
@@ -4615,7 +4880,7 @@ var init_cli_export_mp4 = __esm({
 
 // kits/2d/runtime/browser.mjs
 import { spawn as spawn4 } from "node:child_process";
-import { existsSync as existsSync6, mkdtempSync as mkdtempSync3, readFileSync as readFileSync10, rmSync as rmSync3 } from "node:fs";
+import { existsSync as existsSync6, mkdtempSync as mkdtempSync3, readFileSync as readFileSync11, rmSync as rmSync3 } from "node:fs";
 import { tmpdir as tmpdir3 } from "node:os";
 import { join as join6 } from "node:path";
 async function openBrowser({ soft = false } = {}) {
@@ -4625,7 +4890,7 @@ async function openBrowser({ soft = false } = {}) {
   const child = spawn4(path, ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run", "--no-default-browser-check", "--disable-extensions", "--disable-background-networking", "--disable-renderer-backgrounding", "--disable-background-timer-throttling", "--disable-backgrounding-occluded-windows", "--disable-sync", "--hide-scrollbars", "--mute-audio", ...soft ? ["--enable-unsafe-swiftshader", "--use-angle=swiftshader"] : [], "--ignore-gpu-blocklist", "--host-resolver-rules=MAP * ~NOTFOUND", "about:blank"], { stdio: "ignore" });
   let url;
   for (const end = Date.now() + 2e4; !url && Date.now() < end; await wait2(100)) try {
-    const [port, at] = readFileSync10(join6(profile, "DevToolsActivePort"), "utf8").trim().split(/\r?\n/);
+    const [port, at] = readFileSync11(join6(profile, "DevToolsActivePort"), "utf8").trim().split(/\r?\n/);
     url = `ws://127.0.0.1:${port}${at}`;
   } catch {
   }
@@ -5273,8 +5538,8 @@ var init_explain = __esm({
 });
 
 // scripts/sketchpad.mjs
-import { existsSync as existsSync7, mkdirSync as mkdirSync4, readFileSync as readFileSync11, writeFileSync as writeFileSync4 } from "node:fs";
-import { basename as basename3, dirname as dirname3, extname as extname3, join as join7, resolve as resolve4 } from "node:path";
+import { existsSync as existsSync7, mkdirSync as mkdirSync5, readFileSync as readFileSync12, writeFileSync as writeFileSync5 } from "node:fs";
+import { basename as basename4, dirname as dirname4, extname as extname3, join as join7, resolve as resolve5 } from "node:path";
 import { parseArgs } from "node:util";
 var HELP = `node scripts/sketchpad.mjs read <file or link> ... [--question "..."] [--out folder]
     Turns PDF, slides, Word, Excel, photographs, YouTube links, and web pages into text and pictures.
@@ -5282,7 +5547,10 @@ var HELP = `node scripts/sketchpad.mjs read <file or link> ... [--question "..."
 node scripts/sketchpad.mjs make <lesson.xml or model.js> ... --out lesson.html [--title "..."] [--language en]
     [--tts auto|neural|browser|none] [--tts-voice ...] [--tts-bitrate 24k] [--captions on|off]
     [--export-mp4 out.mp4] [--aspect 16:9|9:16] [--fps 30]
-    Draws what you wrote, runs Timing-Sync QA, embeds pre-baked neural voice (default auto), and writes lesson.html.
+    Draws what you wrote, runs Timing-Sync QA, embeds pre-baked neural voice (default auto), writes lesson.html, and prints a shareable GitHub Pages #v1 link.
+
+node scripts/sketchpad.mjs link <lesson.xml or model.js> ... [--title "..."] [--language en] [--captions on|off] [--voice on|off] [--bundle-out out.pencil]
+    Encodes 2D/3D lesson(s) into 1-tap GitHub Pages #v1 instant-player link(s) (auto-splits long multi-chapter lessons).
 
 node scripts/sketchpad.mjs plan <file, link, folder or YouTube> ... --project <dir> [--notes brief.md] [--language en] [--chapter-minutes 8]
     Ingests arbitrarily long videos/docs into resumable chapters.json + visual_bible.json + project_manifest.json.
@@ -5325,6 +5593,13 @@ var { values: opt, positionals: [what, ...rest] } = parseArgs({
     input: { type: "string" },
     "chapter-minutes": { type: "string" },
     "max-chars": { type: "string" },
+    "base-url": { type: "string" },
+    "max-bytes": { type: "string" },
+    "bundle-out": { type: "string" },
+    voice: { type: "string" },
+    "skip-qa": { type: "boolean" },
+    "force-chained": { type: "boolean" },
+    json: { type: "boolean" },
     next: { type: "boolean" },
     help: { type: "boolean" }
   }
@@ -5334,10 +5609,46 @@ var fail = (text) => {
   console.error(text);
   process.exit(1);
 };
-var VALID = ["read", "make", "ask", "plan", "build-chapter", "status", "stitch"];
-if (opt.help || !VALID.includes(what) || ["read", "make", "ask", "plan"].includes(what) && !rest.length && !opt.notes) {
+var VALID = ["read", "make", "link", "ask", "plan", "build-chapter", "status", "stitch"];
+if (opt.help || !VALID.includes(what) || ["read", "make", "link", "ask", "plan"].includes(what) && !rest.length && !opt.notes) {
   console.log(HELP);
   process.exit(opt.help ? 0 : 1);
+}
+if (what === "link") {
+  for (const f of rest) if (!existsSync7(f)) fail(`There is no file ${resolve5(f)}`);
+  const { encodeFilesToLinks: encodeFilesToLinks2 } = await init_encode_link().then(() => encode_link_exports);
+  const res = encodeFilesToLinks2(rest, {
+    title: opt.title ?? "",
+    language: opt.language ?? "en",
+    captions: opt.captions ?? "on",
+    voice: opt.voice ?? (opt.tts === "none" ? "off" : "on"),
+    baseUrl: opt["base-url"],
+    maxBytes: opt["max-bytes"] ? Number(opt["max-bytes"]) : void 0,
+    bundleOut: opt["bundle-out"] ?? "",
+    forceChained: Boolean(opt["force-chained"]),
+    skipQa: Boolean(opt["skip-qa"])
+  });
+  if (opt.json) {
+    console.log(JSON.stringify(res, null, 2));
+  } else {
+    for (const r of res.qaReports) {
+      console.log(`Static QA (${r.file}, ${r.kind}): ${r.pass ? "PASS" : "FAIL"} \u2014 ${r.errors.length} error(s), ${r.warnings.length} warning(s)`);
+      for (const e of r.errors) console.log(`  ERROR ${e.scene ? `[scene ${e.scene}] ` : ""}[${e.code}] ${e.message}`);
+      for (const w of r.warnings) console.log(`  WARN  ${w.scene ? `[scene ${w.scene}] ` : ""}[${w.code}] ${w.message}`);
+    }
+    if (!res.chained) {
+      const lk = res.links[0];
+      console.log(`
+SHARE LINK (${lk.compressedBytes} B compressed, ${lk.urlLength} chars):`);
+      console.log(`[\u25B6 Open Interactive Pencil Lesson](${lk.url})`);
+    } else {
+      console.log(`
+CHAINED LESSON LINKS (${res.links.length} chapters, lessonId=${res.lessonId}):`);
+      for (const lk of res.links) console.log(`- [\u25B6 Chapter ${lk.index}/${lk.total}: ${lk.title}](${lk.url})  (${lk.compressedBytes} B)`);
+    }
+    if (res.bundlePath) console.log(`BUNDLE: ${res.bundlePath}`);
+  }
+  process.exit(res.qaPass || opt["skip-qa"] ? 0 : 1);
 }
 if (what === "plan") {
   const { planProject: planProject2 } = await init_chapter_pipeline().then(() => chapter_pipeline_exports);
@@ -5371,7 +5682,7 @@ if (what === "status") {
 }
 if (what === "stitch") {
   const { stitchProject: stitchProject2 } = await init_chapter_pipeline().then(() => chapter_pipeline_exports);
-  const out = resolve4(opt.out ?? "lesson.html");
+  const out = resolve5(opt.out ?? "lesson.html");
   const res = await stitchProject2({ projectDir: opt.project ?? "pencil-project", outHtml: out, captions: opt.captions });
   console.log(`STITCHED: ${res.chaptersStitched}/${res.totalChapters} chapters -> ${res.path}`);
   if (opt["export-mp4"]) {
@@ -5416,7 +5727,7 @@ if (what === "build-chapter") {
   }
   process.exit(0);
 }
-for (const f of what === "ask" ? rest.slice(1) : rest) if (!isLink(f) && !existsSync7(f)) fail(`There is no file ${resolve4(f)}`);
+for (const f of what === "ask" ? rest.slice(1) : rest) if (!isLink(f) && !existsSync7(f)) fail(`There is no file ${resolve5(f)}`);
 var { openInspector: openInspector2 } = await Promise.resolve().then(() => (init_inspect(), inspect_exports));
 if (what === "read") {
   const { CannotRead: CannotRead2, choose: choose2, readSource: readSource2 } = await Promise.resolve().then(() => (init_sources(), sources_exports));
@@ -5425,7 +5736,7 @@ if (what === "read") {
   try {
     for (const f of rest) {
       try {
-        got.push(await readSource2(isLink(f) ? { url: f } : { name: basename3(f), data: readFileSync11(f) }, { page: browser.page }));
+        got.push(await readSource2(isLink(f) ? { url: f } : { name: basename4(f), data: readFileSync12(f) }, { page: browser.page }));
       } catch (err) {
         if (!(err instanceof CannotRead2)) throw err;
         console.log(`COULD NOT READ: ${err.message}`);
@@ -5437,12 +5748,12 @@ if (what === "read") {
     for (const l of left) console.log(`
 LEFT OUT: ${l}. For unlimited full-document lessons, use "sketchpad.mjs plan" instead.`);
     if (pictures.length) {
-      const folder = resolve4(opt.out ?? "sketchpad-material");
-      mkdirSync4(folder, { recursive: true });
+      const folder = resolve5(opt.out ?? "sketchpad-material");
+      mkdirSync5(folder, { recursive: true });
       console.log("\nPICTURES to look at:");
       pictures.forEach((p, i) => {
         const file = join7(folder, `${i + 1}.jpg`);
-        writeFileSync4(file, p.data);
+        writeFileSync5(file, p.data);
         console.log(`${file}   ${p.where}`);
       });
     }
@@ -5457,13 +5768,13 @@ if (what === "make") {
   const { lessonPage: lessonPage2 } = await Promise.resolve().then(() => (init_page(), page_exports));
   const { check2dTimingSync: check2dTimingSync2, check3dTimingSync: check3dTimingSync2 } = await init_timing_qa().then(() => timing_qa_exports);
   const { unwrapModel3d: unwrapModel3d2 } = await init_static_qa().then(() => static_qa_exports);
-  const out = resolve4(opt.out ?? "lesson.html");
+  const out = resolve5(opt.out ?? "lesson.html");
   const sheets = out.replace(/\.html?$/i, "") + "-check";
   const ttsMode = (opt.tts ?? (process.env.SKETCHPAD_VOICE ? "env" : "auto")).toLowerCase();
   const browser = await openInspector2();
   const lessons = [];
   const sharedDrawn = [];
-  mkdirSync4(sheets, { recursive: true });
+  mkdirSync5(sheets, { recursive: true });
   let broken3 = 0, n3 = 0;
   const say = (name, run, wrong) => {
     if (wrong) {
@@ -5472,14 +5783,14 @@ if (what === "make") {
 ${name}: BROKEN. ${wrong}`);
     } else {
       const file = join7(sheets, `${++n3}.jpg`);
-      writeFileSync4(file, run.sheet ?? run.shots.at(-1));
+      writeFileSync5(file, run.sheet ?? run.shots.at(-1));
       console.log(`
 ${name}: drawn. LOOK AT ${file}`);
     }
   };
   try {
     for (const f of rest) {
-      const written = readFileSync11(f, "utf8");
+      const written = readFileSync12(f, "utf8");
       const parts = [];
       const lesson = { title: opt.title ?? "", language: opt.language ?? "en", parts };
       lessons.push(lesson);
@@ -5487,7 +5798,7 @@ ${name}: drawn. LOOK AT ${file}`);
         lesson.title = opt.title ?? /<lesson[^>]*title="([^"]*)"/.exec(written)?.[1] ?? "";
         const bodies = [...written.matchAll(/<scene>([\s\S]*?)<\/scene>/g)].map((m) => m[1]);
         if (!bodies.length) {
-          say(basename3(f), null, "It holds no <scene> ... </scene>. See references/draw-2d.md for the form.");
+          say(basename4(f), null, "It holds no <scene> ... </scene>. See references/draw-2d.md for the form.");
           continue;
         }
         const scenes = bodies.map((b) => {
@@ -5497,7 +5808,7 @@ ${name}: drawn. LOOK AT ${file}`);
         });
         const results = await Promise.all(scenes.map((s) => s.svg && s.say.length ? browser.inspect(checkDocument2(s)).catch((e) => ({ shots: [], says: [], problem: e.message })) : { shots: [], says: [], problem: s.say.length ? "it has no <svg>" : "it has no <say>" }));
         for (const [i, r] of results.entries()) {
-          const name = `${basename3(f)}, scene ${i + 1}`;
+          const name = `${basename4(f)}, scene ${i + 1}`;
           say(name, r, r.shots[0] && r.says[1] ? "" : r.problem || "nothing was drawn");
           if (!r.shots[0] || !r.says[1]) continue;
           const facts = JSON.parse(r.says[0] || "{}");
@@ -5516,7 +5827,7 @@ ${name}: drawn. LOOK AT ${file}`);
         } catch (e) {
           r = { shots: [], says: [], problem: e.message };
         }
-        say(basename3(f), r, r.problem || (r.shots.length ? "" : "nothing was built"));
+        say(basename4(f), r, r.problem || (r.shots.length ? "" : "nothing was built"));
         if (r.problem || !r.shots.length) continue;
         for (const [k, s] of r.says.entries()) console.log(`   ${k + 1}. ${s}`);
         for (const note of (r.notes ?? []).slice(0, 8)) console.log(`   ${note}`);
@@ -5566,13 +5877,30 @@ ${name}: drawn. LOOK AT ${file}`);
   } else if (ttsMode === "none") {
     console.log("   TTS: disabled (--tts none). Using deterministic silent clock.");
   }
-  mkdirSync4(dirname3(out), { recursive: true });
-  writeFileSync4(out, lessonPage2(ready, {
+  mkdirSync5(dirname4(out), { recursive: true });
+  writeFileSync5(out, lessonPage2(ready, {
     captions: opt.captions === "off" ? "off" : opt.captions === "on" ? "on" : void 0,
     offlineTts: opt["offline-tts"] === "piper" ? "piper" : "none"
   }));
   console.log(`
 PAGE: ${out}${broken3 ? `   (${broken3} part(s) are missing from it)` : ""}`);
+  try {
+    const { encodeFilesToLinks: encodeFilesToLinks2 } = await init_encode_link().then(() => encode_link_exports);
+    const share = encodeFilesToLinks2(rest, {
+      title: opt.title ?? "",
+      language: opt.language ?? "en",
+      captions: opt.captions ?? "on",
+      voice: ttsMode === "none" ? "off" : "on",
+      skipQa: true
+    });
+    if (!share.chained) {
+      console.log(`SHARE: [\u25B6 Open Interactive Pencil Lesson](${share.links[0].url})`);
+    } else {
+      console.log(`SHARE (${share.links.length} chapters, lessonId=${share.lessonId}):`);
+      for (const lk of share.links) console.log(`  - [\u25B6 Chapter ${lk.index}/${lk.total}: ${lk.title}](${lk.url})`);
+    }
+  } catch {
+  }
   if (opt["export-mp4"]) {
     const { exportHtmlToMp4: exportHtmlToMp42 } = await init_cli_export_mp4().then(() => cli_export_mp4_exports);
     const mp4 = await exportHtmlToMp42(out, opt["export-mp4"], {
@@ -5586,7 +5914,7 @@ PAGE: ${out}${broken3 ? `   (${broken3} part(s) are missing from it)` : ""}`);
   if (broken3) process.exitCode = 1;
 }
 if (what === "ask") {
-  const env = resolve4(import.meta.dirname, "../.env");
+  const env = resolve5(import.meta.dirname, "../.env");
   if (existsSync7(env)) process.loadEnvFile(env);
   const { openSketchpad: openSketchpad2 } = await Promise.resolve().then(() => (init_explain(), explain_exports));
   const { optionsFrom: optionsFrom2 } = await Promise.resolve().then(() => (init_settings(), settings_exports));
@@ -5604,7 +5932,7 @@ if (what === "ask") {
   let failed = "";
   try {
     await pad.explain(
-      { question, view: opt.view, links: more.filter(isLink), files: more.filter((f) => !isLink(f)).map((f) => ({ name: basename3(f), data: readFileSync11(f) })) },
+      { question, view: opt.view, links: more.filter(isLink), files: more.filter((f) => !isLink(f)).map((f) => ({ name: basename4(f), data: readFileSync12(f) })) },
       (e) => {
         const at = `${((Date.now() - began) / 1e3).toFixed(0)} s`;
         if (e.type === "answer") {
@@ -5623,8 +5951,8 @@ if (what === "ask") {
   }
   if (failed) fail(failed);
   if (lesson.parts.length) {
-    const out = resolve4(opt.out ?? "lesson.html");
-    writeFileSync4(out, lessonPage2(lesson, { captions: opt.captions === "off" ? "off" : opt.captions === "on" ? "on" : void 0 }));
+    const out = resolve5(opt.out ?? "lesson.html");
+    writeFileSync5(out, lessonPage2(lesson, { captions: opt.captions === "off" ? "off" : opt.captions === "on" ? "on" : void 0 }));
     console.log(`PAGE: ${out}`);
   }
 }

@@ -2,11 +2,14 @@
 
 **Pencil** is an open-source, zero-diffusion, zero-API-key AI skill that explains anything—questions, PDFs, slide decks, folders, photographs, web links, or 1–3+ hour YouTube lectures—as a spoken 2D vector animation drawn stroke by stroke, or as an interactive 3D model you can turn around and explore.
 
-Every lesson uses the **exact same clean player UI** across desktop and mobile, now upgraded with:
-- **Universal Cross-LLM Compatibility**: Runs cleanly on Desktop CLIs, Gemini Task Mode, **Mobile/Web ChatGPT** (Python-only packager), **Mobile/Web Claude** (zero-Node HTML Artifacts), and plain-text chats (GitHub Pages `#z=` viewer).
-- **Bulletproof 3-Layer Mobile Voice Engine**: Pre-baked zero-API-key neural voices (Layer 1) + hardened `speechSynthesis` with async voice polling & fuzzy locale matching (Layer 2) + deterministic WPM silent clock & opt-in WASM TTS (Layer 3). Zero `"English is not supported by the device"` errors!
+Every lesson uses the **exact same clean player UI** across desktop and mobile, 100% pure skill (zero MCP, zero backend, zero API key), now upgraded with:
+- **Universal Cross-LLM Compatibility (Including ChatGPT Mobile APK!)**:
+  - **ChatGPT Mobile APK & Web**: Python stdlib `zlib`+`base64url` encoder (`scripts/encode_link.py`) outputs 1-tap clickable **`▶ Open Interactive Pencil Lesson`** links to the static GitHub Pages instant player (`docs/play/index.html` → `https://kushagarwal2910-lang.github.io/pencil/play/#v1...`) — never dumping raw `.html` code on mobile!
+  - **Unlimited Chained Multi-Chapter Links**: Long lessons (> 8 KB compressed) auto-split cleanly at chapter/scene boundaries (`#v1.part.<lessonId>.<index>.<total>...`), auto-stitch in browser IndexedDB, and support `.pencil` bundle import/export.
+  - **Desktop CLIs, Gemini Task Mode, Claude Artifacts, & Text-Only Mobile Chats (`#paste`)**: Every environment automatically gets its best native experience.
+- **Bulletproof 3-Layer Mobile Voice Engine + Standalone Audio Download**: Pre-baked zero-API-key neural voices (Layer 1) + hardened `speechSynthesis` with async voice polling & fuzzy locale matching (Layer 2) + client-side Piper WASM neural voice & deterministic WPM silent clock (Layer 3). Zero `"English is not supported by the device"` errors!
 - **Optional Captions (`CC`)**: Clean toggle right in the control bar (`--captions on|off`), persisted safely even inside sandboxed iframes.
-- **Deterministic MP4 Export (Zero-LLM)**: One-click export directly inside `lesson.html` (or `--export-mp4` in CLI) using `mediabunny` WebCodecs H.264 + AAC for **2D & 3D**, **with voice or silent**, in **Landscape 16:9 (1280×720)** or **Portrait 9:16 (720×1280)**.
+- **Deterministic MP4 & Audio Export (Zero-LLM)**: One-click export directly inside the player (including the GitHub Pages link player!) or via CLI `--export-mp4` using `mediabunny` WebCodecs H.264 + AAC for **2D & 3D**, **with voice or silent**, in **Landscape 16:9 (1280×720)** or **Portrait 9:16 (720×1280)**, plus standalone **Download Audio** (`.m4a` / `.wav`).
 - **Unlimited Long-Form Chapter Loop**: Ingest 1–3+ hour YouTube videos, 100+ page PDFs, or 90+ slide PPTXs via `plan → build-chapter → status → stitch` with persistent `visual_bible.json` continuity and full resumability.
 - **Narration-to-Visual Delta Timing QA**: Automatically catches empty beats, premature label narration, overloaded sentences, and unmatched color/motion claims—both with Chromium (`scripts/timing-qa.mjs`) and without Chromium (`scripts/static-qa.mjs`, `scripts/static_qa.py`).
 - **Core Engine Lock (0% Modification Guarantee)**: `.pencil-core-lock.sha256` locks all 20 core 2D/3D engine files & specs (`npm run verify:core`).
@@ -43,20 +46,20 @@ Paste the repo link or attach `pencil.zip` and ask:
 
 Gemini Task Mode runs **Tier 1** automatically, pre-bakes neural voice MP3s inside `lesson.html` (fixing mobile WebView speech errors), verifies timing sync + visual contact sheets, and delivers one playable `lesson.html` with `CC` toggle and `Export MP4`.
 
-### 3. Mobile & Web ChatGPT (No Node.js / No Chromium — Tier 2a)
+### 3. Mobile & Web ChatGPT (ChatGPT Mobile APK & Web — 1-Tap `#v1` Instant Links)
 
-ChatGPT runs in a Python-only sandbox. Upload `pencil.zip` (or share the raw links below) and ChatGPT automatically uses **Tier 2a**:
+ChatGPT Mobile APK opens `.html` file downloads as raw source code. Upload `pencil.zip` and ChatGPT automatically runs the stdlib-only Python `#v1` link encoder:
 1. Generates `lesson.xml` or `model.js` using its native multimodal understanding of whatever you uploaded/pasted.
-2. Runs `python scripts/static_qa.py lesson.xml` (checks IDs, anchors, bounds, and timing sync).
-3. Runs `python scripts/package_lesson.py lesson.xml --out lesson.html --language en` to output a single downloadable self-contained `lesson.html`.
+2. Runs `python /tmp/pencil/scripts/encode_link.py /tmp/lesson.xml --title "..." --language en` (which validates with `static_qa.py`, raw-deflates with stdlib `zlib`, and auto-splits long lessons cleanly into chained chapter links).
+3. Replies with a 1-tap clickable **`[▶ Open Interactive Pencil Lesson](https://kushagarwal2910-lang.github.io/pencil/play/#v1...)`** link that opens the exact same 2D/3D Pencil canvas, voice, `CC`, MP4 export, and Audio download instantly in Chrome Custom Tabs / Safari View Controller!
 
-### 4. Mobile & Web Claude (HTML Artifacts — Tier 2b)
+### 4. Mobile & Web Claude (HTML Artifacts)
 
-Claude Artifacts have no bash/Node/Chromium. Upload `pencil.zip` (Settings → Capabilities → Skills → Upload skill) or paste the raw URLs. Claude generates a single self-contained HTML Artifact containing the compact `lesson.xml` / `model.js` payload + `dist/pencil-browser-runtime.min.js` loader, which compiles and renders the exact same 2D/3D Pencil lesson directly in your phone's browser!
+Upload `pencil.zip` (Settings → Capabilities → Skills → Upload skill) or paste the raw URLs. Claude generates a single self-contained HTML Artifact containing the compact `lesson.xml` / `model.js` payload + `dist/pencil-browser-runtime.min.js` loader for an instant native popup on desktop and mobile.
 
-### 5. Plain-Text Chats / Instant Share Link (Tier 3)
+### 5. Plain-Text Mobile Chats (`#paste` Instant Player)
 
-Open [`docs/index.html`](docs/index.html) (or GitHub Pages `https://kushagarwal2910-lang.github.io/pencil/`), paste any `lesson.xml` or `model.js`, press **Play Lesson**, or click **Copy Share Link** for a 1-tap `#z=` URL.
+Open [`docs/play/index.html`](docs/play/index.html) (`https://kushagarwal2910-lang.github.io/pencil/play/#paste`), tap **Paste from Clipboard & Play**, or open any `#v1...` share link. Works offline after first load via Service Worker!
 
 ---
 
@@ -112,14 +115,14 @@ python scripts/static_qa.py lesson.xml  # Zero-Chromium Python pre-flight + timi
 | --- | --- |
 | `kits/2d/`, `kits/3d/`, `references/draw-2d.md`, `references/build-3d.md` | **STRICT READ-ONLY** core 2D/3D engines & specs (locked in `.pencil-core-lock.sha256`) |
 | `player/voice-engine.js` | 3-layer mobile-hardened voice engine (pre-baked `<audio>` + hardened `speechSynthesis` + silent clock / opt-in Piper WASM) |
-| `player/export-mp4.js`, `player/vendor/mediabunny.min.js` | Deterministic virtual-clock 2D/3D MP4 exporter (16:9 & 9:16, voice/silent, captions on/off) |
-| `player/enhancements.js`, `player/enhancements.css` | Minimal native-matching `CC` toggle, Export MP4 popover, and multi-chapter jumper |
+| `player/export-mp4.js`, `player/export-audio.js`, `player/vendor/mediabunny.min.js` | Deterministic virtual-clock 2D/3D MP4 exporter (16:9 & 9:16, voice/silent, captions on/off) + standalone Audio download (`.m4a`/`.wav`) & on-demand Piper WASM synthesis |
+| `player/enhancements.js`, `player/enhancements.css` | Minimal native-matching `CC` toggle, Export MP4 + Audio popover, and multi-chapter jumper |
 | `src/neural-tts.ts` | Build-time zero-API-key neural TTS (`edge-tts-universal` + Python `edge-tts` fallback) |
 | `scripts/timing-qa.mjs` | Narration-to-visual delta timing QA (2D & 3D) |
-| `scripts/static-qa.mjs`, `scripts/static_qa.py`, `scripts/package_lesson.py` | Zero-Chromium Tier 2 verifiers & ChatGPT Python packager |
-| `scripts/build-runtime.mjs` | Builds Tier 2 browser runtimes & Node 18+ CLI bundle (`dist/`) |
+| `scripts/static-qa.mjs`, `scripts/static_qa.py`, `scripts/encode_link.py`, `scripts/encode-link.mjs`, `scripts/package_lesson.py` | Zero-Chromium verifiers, Python/Node `#v1` hash encoders (with unlimited chained chapter splitting), and standalone HTML packager |
+| `scripts/build-runtime.mjs` | Builds browser runtimes (`dist/` + `docs/`) & Node 18+ CLI bundle (`dist/sketchpad-cli.mjs`) |
 | `scripts/ingest.mjs`, `scripts/ingest_helper.py`, `scripts/chapter-pipeline.mjs` | Unlimited YouTube/PDF/PPTX/DOCX ingestion & resumable chapter-loop engine |
-| `docs/index.html` | Tier 3 GitHub Pages zero-install `#z=` lesson viewer |
+| `docs/play/index.html`, `docs/play/inflate-raw.js`, `docs/play/sw.js` | Static GitHub Pages `#v1` / `#paste` instant player with pure-JS RFC 1951 fallback, IndexedDB multi-chapter stitching, and offline Service Worker |
 
 ## License
 

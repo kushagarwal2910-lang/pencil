@@ -222,6 +222,7 @@ export function mountSketchpad(host, options = {}) {
     isHeard: () => heard,
     setHeard: (v) => { heard = Boolean(v); sound.innerHTML = icon(heard ? 'sound' : 'mute'); sound.setAttribute('aria-label', heard ? 'Turn the voice off' : 'Turn the voice on'); sound.title = sound.getAttribute('aria-label'); if (playing) enter(at); },
     hasRecordedAudio: () => lines.some((l) => Boolean(l.sound?.data)),
+    setLineSound: (index, sound) => { if (lines[index]) lines[index].sound = sound; },
     getLines: () => lines.map((l) => ({ k: l.k, say: l.say, sound: l.sound, from: l.from, slot: l.slot, part: l.part })),
     getLessons: () => rows.map((r) => ({ title: r.title || '', language: r.language, parts: r.parts, firstLine: Math.max(0, lines.findIndex((l) => l.part.row === r)) })),
     paintAt, playMotion,

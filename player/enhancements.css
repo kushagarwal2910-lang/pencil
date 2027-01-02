@@ -69,6 +69,7 @@
   color: var(--sp-soft);
   line-height: 1.35;
 }
+.sp-export-actions { display: flex; flex-direction: column; gap: 6px; }
 .sp-export-go {
   width: 100%;
   border: 0;
@@ -81,6 +82,18 @@
 }
 .sp-export-go:hover { background: #274fa6; }
 .sp-export-go:disabled { opacity: 0.55; cursor: default; }
+.sp-export-audio {
+  width: 100%;
+  border: 1px solid #d9dce3;
+  border-radius: 12px;
+  padding: 8px 14px;
+  background: #fff;
+  color: var(--sp-ink);
+  font: 600 13px system-ui, 'Segoe UI', sans-serif;
+  cursor: pointer;
+}
+.sp-export-audio:hover { background: #f4f6fb; border-color: var(--sp-blue); color: var(--sp-blue); }
+.sp-export-audio:disabled { opacity: 0.55; cursor: default; }
 .sp-export-progress { margin-top: 8px; }
 .sp-export-track { height: 6px; border-radius: 99px; background: #e3e6ed; overflow: hidden; }
 .sp-export-fill { height: 100%; width: 0%; background: var(--sp-blue); transition: width 0.15s linear; }

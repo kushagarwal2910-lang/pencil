@@ -277,17 +277,34 @@ export function createVoiceEngine(options = {}) {
   }
 
   /** Layer 3 opt-in offline WASM TTS (only invoked if explicitly configured with offlineTts: 'piper'). */
+  let piperSessionPromise = null;
   function playOptInPiper(line, language, rate) {
     let stopped = false;
     let inner = null;
     const fallback = createSilentClock(line, rate);
+    const wasmPaths = {
+      onnxWasm: 'https://cdn.jsdelivr.net/npm/onnxruntime-web/dist/',
+      piperData: 'https://cdn.jsdelivr.net/npm/@diffusionstudio/piper-wasm@1.0.0/build/piper_phonemize.data',
+      piperWasm: 'https://cdn.jsdelivr.net/npm/@diffusionstudio/piper-wasm@1.0.0/build/piper_phonemize.wasm',
+    };
     if (!piperModulePromise) {
       piperModulePromise = import(options.piperUrl || 'https://cdn.jsdelivr.net/npm/@mintplex-labs/piper-tts-web/+esm').catch(() => null);
     }
     piperModulePromise.then(async (tts) => {
-      if (stopped || !tts?.predict) return;
+      if (stopped || !tts) return;
       try {
-        const wav = await tts.predict({ text: line.say, voiceId: options.piperVoice || 'en_US-hfc_female-medium' });
+        const voiceId = options.piperVoice || 'en_US-hfc_female-medium';
+        let wav = null;
+        if (tts.TtsSession) {
+          if (!piperSessionPromise) {
+            piperSessionPromise = tts.TtsSession.create({ voiceId, wasmPaths }).catch(() => { piperSessionPromise = null; return null; });
+          }
+          const session = await piperSessionPromise;
+          if (!session || stopped) return;
+          wav = await session.predict(line.say);
+        } else if (tts.predict) {
+          wav = await tts.predict({ text: line.say, voiceId });
+        }
         if (stopped || !wav) return;
         const url = URL.createObjectURL(wav);
         let over = false;

@@ -60,6 +60,7 @@ import { compileDrawing, withParts } from './kits/2d/kit.ts';
 import { cleanScene, refusal, runnable } from './kits/3d/brief3d.ts';
 import { mountSketchpad } from './player/sketchpad.js';
 import { createVoiceEngine } from './player/voice-engine.js';
+import { ensureVoiceAudio, exportLessonAudio } from './player/export-audio.js';
 import { exportLessonToMp4 } from './player/export-mp4.js';
 import { enhanceSketchpad } from './player/enhancements.js';
 
@@ -215,8 +216,9 @@ async function compilePayload(payload, sharedDrawn = []) {
     return [lesson];
   }
   const page = await buildModelPageInBrowser(src);
+  const commentTitle = /^\\/\\/\\s*TITLE:\\s*(.+)$/m.exec(src)?.[1]?.trim() || '';
   const says = [...src.matchAll(/\\bsay\\s*:\\s*(['"\`])([\\s\\S]*?)\\1/g)].map((m) => m[2].trim()).filter(Boolean);
-  return [{ title: title || '3D Model', language: lang, parts: [{ kind: 'model', page, say: says.length ? says : ['Interactive 3D model.'], doubts: [], picture: '' }] }];
+  return [{ title: title || commentTitle || '3D Model', language: lang, parts: [{ kind: 'model', page, say: says.length ? says : ['Interactive 3D model.'], doubts: [], picture: '' }] }];
 }
 
 async function mount(host, payload, options = {}) {
@@ -234,14 +236,20 @@ async function mount(host, payload, options = {}) {
   });
   window.pad = pad;
   window.__pencilExportMp4 = exportLessonToMp4;
+  window.__pencilExportAudio = exportLessonAudio;
+  window.__pencilEnsureVoiceAudio = ensureVoiceAudio;
   const lessons = await compilePayload(payload);
   for (const l of lessons) pad.load(l);
-  ext = enhanceSketchpad(pad, host, { captions: options.captions, exportMp4: exportLessonToMp4 });
+  ext = enhanceSketchpad(pad, host, {
+    captions: options.captions,
+    exportMp4: exportLessonToMp4,
+    exportAudio: exportLessonAudio,
+  });
   ext?.refreshChapters?.();
   return { pad, enhancements: ext, lessons };
 }
 
-window.PencilRuntime = { version: '2.0.0', mount, compilePayload, parseXmlLesson, buildModelPageInBrowser };
+window.PencilRuntime = { version: '2.1.0', mount, compilePayload, parseXmlLesson, buildModelPageInBrowser, exportMp4: exportLessonToMp4, exportAudio: exportLessonAudio, ensureVoiceAudio };
 `;
 
   // Prepend mediabunny vendor global cleanly via banner so export-mp4.js finds it.

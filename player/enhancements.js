@@ -66,20 +66,25 @@ export function enhanceSketchpad(pad, host, options = {}) {
     const openPop = () => {
       if (pop) { closePop(); return; }
       const hasAudio = pad.hasRecordedAudio?.() ?? false;
+      const voiceEnabled = pad.isHeard?.() ?? true;
+      const canExportAudio = typeof options.exportAudio === 'function';
       pop = document.createElement('div');
       pop.className = 'sp-export-pop';
       pop.setAttribute('role', 'dialog');
-      pop.setAttribute('aria-label', 'Export MP4');
+      pop.setAttribute('aria-label', 'Export MP4 or Audio');
       pop.innerHTML = `
-        <div class="sp-export-head"><span>Export MP4</span><button type="button" class="sp-export-close" aria-label="Close">×</button></div>
+        <div class="sp-export-head"><span>Download Video / Audio</span><button type="button" class="sp-export-close" aria-label="Close">×</button></div>
         <div class="sp-export-row">
           <button type="button" class="sp-aspect on" data-aspect="16:9">Landscape<small>16:9 · 1280×720</small></button>
           <button type="button" class="sp-aspect" data-aspect="9:16">Portrait<small>9:16 · 720×1280</small></button>
         </div>
         <label class="sp-export-opt"><input type="checkbox" class="sp-ex-cc" ${captionsOn ? 'checked' : ''}> Include captions</label>
-        <label class="sp-export-opt"><input type="checkbox" class="sp-ex-voice" ${hasAudio ? 'checked' : 'disabled'}> Include voice audio</label>
-        ${hasAudio ? '' : '<p class="sp-export-note">No pre-baked audio embedded. Exports a clean silent MP4. Re-build with <code>--tts neural</code> to mux voice.</p>'}
-        <button type="button" class="sp-export-go">Download MP4</button>
+        <label class="sp-export-opt"><input type="checkbox" class="sp-ex-voice" ${hasAudio || voiceEnabled ? 'checked' : ''}> Include voice audio</label>
+        ${hasAudio ? '' : '<p class="sp-export-note">Synthesizes neural voice in-browser when voice is checked (or exports clean silent MP4 if unchecked).</p>'}
+        <div class="sp-export-actions">
+          <button type="button" class="sp-export-go">Download MP4</button>
+          ${canExportAudio ? `<button type="button" class="sp-export-audio"${voiceEnabled || hasAudio ? '' : ' hidden'}>Download Audio</button>` : ''}
+        </div>
         <div class="sp-export-progress" hidden>
           <div class="sp-export-track"><div class="sp-export-fill"></div></div>
           <div class="sp-export-status"><span class="sp-export-msg">Preparing…</span><button type="button" class="sp-export-cancel">Cancel</button></div>
@@ -97,10 +102,26 @@ export function enhanceSketchpad(pad, host, options = {}) {
       }
       pop.querySelector('.sp-export-close').onclick = closePop;
       const goBtn = pop.querySelector('.sp-export-go');
+      const audioBtn = pop.querySelector('.sp-export-audio');
+      const voiceBox = pop.querySelector('.sp-ex-voice');
       const prog = pop.querySelector('.sp-export-progress');
       const fill = pop.querySelector('.sp-export-fill');
       const msg = pop.querySelector('.sp-export-msg');
       const cancelBtn = pop.querySelector('.sp-export-cancel');
+      if (voiceBox && audioBtn) {
+        voiceBox.onchange = () => { audioBtn.hidden = !voiceBox.checked; };
+      }
+
+      const triggerDownload = (blob, filename) => {
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = filename;
+        document.body.append(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 10000);
+      };
 
       cancelBtn.onclick = () => { abortCtrl?.abort(); };
       goBtn.onclick = async () => {
@@ -108,6 +129,7 @@ export function enhanceSketchpad(pad, host, options = {}) {
         pad.pause?.();
         abortCtrl = new AbortController();
         goBtn.disabled = true;
+        if (audioBtn) audioBtn.disabled = true;
         exportBtn.classList.add('sp-exporting');
         prog.hidden = false;
         fill.style.width = '0%';
@@ -119,7 +141,7 @@ export function enhanceSketchpad(pad, host, options = {}) {
               aspect,
               fps: 30,
               captions: pop.querySelector('.sp-ex-cc').checked,
-              voice: hasAudio && pop.querySelector('.sp-ex-voice').checked,
+              voice: pop.querySelector('.sp-ex-voice').checked,
               signal: abortCtrl.signal,
             },
             (p) => {
@@ -129,25 +151,56 @@ export function enhanceSketchpad(pad, host, options = {}) {
             },
           );
           if (result?.blob) {
-            const url = URL.createObjectURL(result.blob);
-            const a = document.createElement('a');
-            a.href = url;
-            a.download = result.filename || `pencil-lesson-${aspect.replace(':', 'x')}.mp4`;
-            document.body.append(a);
-            a.click();
-            a.remove();
-            setTimeout(() => URL.revokeObjectURL(url), 10000);
+            triggerDownload(result.blob, result.filename || `pencil-lesson-${aspect.replace(':', 'x')}.mp4`);
             fill.style.width = '100%';
-            msg.textContent = `Done (${(result.blob.size / 1024 / 1024).toFixed(1)} MB)`;
+            msg.textContent = `Done (${(result.blob.size / 1024 / 1024).toFixed(1)} MB${result.hasAudio ? ' · voice' : ' · silent'})`;
           }
         } catch (err) {
           msg.textContent = err?.name === 'AbortError' ? 'Cancelled.' : `Export failed: ${err?.message || err}`;
         } finally {
           abortCtrl = null;
           goBtn.disabled = false;
+          if (audioBtn) audioBtn.disabled = false;
           exportBtn.classList.remove('sp-exporting');
         }
       };
+
+      if (audioBtn && canExportAudio) {
+        audioBtn.onclick = async () => {
+          if (abortCtrl) return;
+          pad.pause?.();
+          abortCtrl = new AbortController();
+          goBtn.disabled = true;
+          audioBtn.disabled = true;
+          exportBtn.classList.add('sp-exporting');
+          prog.hidden = false;
+          fill.style.width = '0%';
+          msg.textContent = 'Preparing audio…';
+          try {
+            const result = await options.exportAudio(
+              pad,
+              { format: 'auto', signal: abortCtrl.signal },
+              (p) => {
+                const pct = Math.max(0, Math.min(100, Math.round(p.percent ?? 0)));
+                fill.style.width = `${pct}%`;
+                msg.textContent = p.label || `Exporting Audio — ${pct}%`;
+              },
+            );
+            if (result?.blob) {
+              triggerDownload(result.blob, result.filename || 'pencil-lesson-audio.wav');
+              fill.style.width = '100%';
+              msg.textContent = `Audio ready (${(result.blob.size / 1024).toFixed(0)} KB)`;
+            }
+          } catch (err) {
+            msg.textContent = err?.name === 'AbortError' ? 'Cancelled.' : `Audio failed: ${err?.message || err}`;
+          } finally {
+            abortCtrl = null;
+            goBtn.disabled = false;
+            audioBtn.disabled = false;
+            exportBtn.classList.remove('sp-exporting');
+          }
+        };
+      }
     };
 
     exportBtn.onclick = openPop;

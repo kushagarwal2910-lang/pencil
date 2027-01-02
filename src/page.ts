@@ -18,6 +18,7 @@ export function lessonPage(lesson: Lesson | Lesson[], pageOptions: PageOptions =
   const mbJs = existsSync(new URL('../player/vendor/mediabunny.min.js', import.meta.url))
     ? read('vendor/mediabunny.min.js').toString('utf8').replace(/<\/script/gi, '<\\/script')
     : '';
+  const exportAudioJs = existsSync(new URL('../player/export-audio.js', import.meta.url)) ? stripExport(read('export-audio.js').toString('utf8')) : '';
   const exportJs = stripExport(read('export-mp4.js').toString('utf8'));
   const enhanceJs = stripExport(read('enhancements.js').toString('utf8'));
   // A drawing needs no still of itself here: it is drawn again. A model keeps one, for before it starts.
@@ -32,6 +33,7 @@ html,body{margin:0;height:100%}#pad{height:100vh;height:100dvh}</style></head>
 <body><main id="pad"></main>${mbJs ? `<script>${mbJs}</script>` : ''}<script type="module">
 ${js}
 ${voiceJs}
+${exportAudioJs}
 ${exportJs}
 ${enhanceJs}
 const __opts = ${optsJson};
@@ -40,8 +42,9 @@ const __voice = createVoiceEngine({ offlineTts: __opts.offlineTts });
 let __ext = null;
 window.pad = mountSketchpad(__host, { voiceEngine: __voice, onSentence: () => __ext?.refreshChapters?.() });
 window.__pencilExportMp4 = exportLessonToMp4;
+window.__pencilExportAudio = typeof exportLessonAudio === 'function' ? exportLessonAudio : null;
 for (const lesson of ${data}) window.pad.load(lesson);
-__ext = enhanceSketchpad(window.pad, __host, { captions: __opts.captions, exportMp4: exportLessonToMp4 });
+__ext = enhanceSketchpad(window.pad, __host, { captions: __opts.captions, exportMp4: exportLessonToMp4, exportAudio: window.__pencilExportAudio });
 __ext?.refreshChapters?.();
 </script></body></html>`;
 }
