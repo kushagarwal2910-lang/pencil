@@ -19,9 +19,29 @@ export function enhanceSketchpad(pad, host, options = {}) {
   const { bar } = pad.elements;
   if (!bar) return null;
 
+  // --- 0. Subtle non-blocking neural voice status pill (hidden unless downloading model) ---
+  let voicePill = null;
+  const setVoiceStatus = (text) => {
+    if (!text) {
+      if (voicePill) voicePill.hidden = true;
+      return;
+    }
+    if (!voicePill) {
+      voicePill = document.createElement('div');
+      voicePill.className = 'sp-voice-status';
+      voicePill.setAttribute('role', 'status');
+      host.append(voicePill);
+    }
+    voicePill.textContent = text;
+    voicePill.hidden = false;
+  };
+  if (typeof options.onBindVoiceStatus === 'function') options.onBindVoiceStatus(setVoiceStatus);
+
   // --- 1. Optional Captions (CC) Toggle ---
   const saved = readStorage(CC_KEY);
-  let captionsOn = options.captions === 'off' ? false : options.captions === 'on' ? true : saved !== 'off';
+  const inIframe = (() => { try { return window.self !== window.top; } catch { return true; } })();
+  const noVoiceInFrame = inIframe && !(pad.hasRecordedAudio?.()) && !(options.voiceEngine?.isSpeechAvailable?.());
+  let captionsOn = options.captions === 'off' ? false : options.captions === 'on' ? true : (noVoiceInFrame ? true : saved !== 'off');
   const ccBtn = document.createElement('button');
   ccBtn.type = 'button';
   ccBtn.className = 'sp-btn sp-cc';
@@ -68,19 +88,35 @@ export function enhanceSketchpad(pad, host, options = {}) {
       const hasAudio = pad.hasRecordedAudio?.() ?? false;
       const voiceEnabled = pad.isHeard?.() ?? true;
       const canExportAudio = typeof options.exportAudio === 'function';
+      const curPref = options.voiceEngine?.getPreference?.() || { mode: 'auto', language: '' };
+      const lessonLang = pad.getLessons?.()?.[0]?.language || 'en';
       pop = document.createElement('div');
       pop.className = 'sp-export-pop';
       pop.setAttribute('role', 'dialog');
-      pop.setAttribute('aria-label', 'Export MP4 or Audio');
+      pop.setAttribute('aria-label', 'Voice & Download');
       pop.innerHTML = `
-        <div class="sp-export-head"><span>Download Video / Audio</span><button type="button" class="sp-export-close" aria-label="Close">×</button></div>
+        <div class="sp-export-head"><span>Voice &amp; Download</span><button type="button" class="sp-export-close" aria-label="Close">×</button></div>
+        <div class="sp-voice-row">
+          <label class="sp-voice-lbl" for="sp-voice-sel">Voice</label>
+          <select id="sp-voice-sel" class="sp-voice-sel">
+            <option value="auto|">Auto (${lessonLang.toUpperCase()})</option>
+            <option value="neural|en">English (Neural)</option>
+            <option value="neural|hi">हिन्दी Hindi (Neural)</option>
+            <option value="neural|es">Español (Neural)</option>
+            <option value="neural|ar">العربية Arabic (Neural)</option>
+            <option value="neural|fr">Français (Neural)</option>
+            <option value="neural|de">Deutsch (Neural)</option>
+            <option value="neural|zh">中文 Chinese (Neural)</option>
+            <option value="device|">Device Voice</option>
+            <option value="silent|">Silent</option>
+          </select>
+        </div>
         <div class="sp-export-row">
           <button type="button" class="sp-aspect on" data-aspect="16:9">Landscape<small>16:9 · 1280×720</small></button>
           <button type="button" class="sp-aspect" data-aspect="9:16">Portrait<small>9:16 · 720×1280</small></button>
         </div>
         <label class="sp-export-opt"><input type="checkbox" class="sp-ex-cc" ${captionsOn ? 'checked' : ''}> Include captions</label>
         <label class="sp-export-opt"><input type="checkbox" class="sp-ex-voice" ${hasAudio || voiceEnabled ? 'checked' : ''}> Include voice audio</label>
-        ${hasAudio ? '' : '<p class="sp-export-note">Synthesizes neural voice in-browser when voice is checked (or exports clean silent MP4 if unchecked).</p>'}
         <div class="sp-export-actions">
           <button type="button" class="sp-export-go">Download MP4</button>
           ${canExportAudio ? `<button type="button" class="sp-export-audio"${voiceEnabled || hasAudio ? '' : ' hidden'}>Download Audio</button>` : ''}
@@ -91,6 +127,18 @@ export function enhanceSketchpad(pad, host, options = {}) {
         </div>
       `;
       bar.append(pop);
+
+      const voiceSel = pop.querySelector('.sp-voice-sel');
+      if (voiceSel) {
+        const curVal = `${curPref.mode || 'auto'}|${curPref.language || ''}`;
+        if ([...voiceSel.options].some((o) => o.value === curVal)) voiceSel.value = curVal;
+        voiceSel.onchange = () => {
+          const [mode, lang] = voiceSel.value.split('|');
+          options.voiceEngine?.setPreference?.({ mode, language: lang });
+          if (mode === 'silent') pad.setHeard?.(false);
+          else if (!pad.isHeard?.()) pad.setHeard?.(true);
+        };
+      }
 
       const aspectBtns = [...pop.querySelectorAll('.sp-aspect')];
       for (const b of aspectBtns) {
@@ -135,6 +183,7 @@ export function enhanceSketchpad(pad, host, options = {}) {
         fill.style.width = '0%';
         msg.textContent = 'Preparing…';
         try {
+          const pref = options.voiceEngine?.getPreference?.() || {};
           const result = await options.exportMp4(
             pad,
             {
@@ -142,6 +191,7 @@ export function enhanceSketchpad(pad, host, options = {}) {
               fps: 30,
               captions: pop.querySelector('.sp-ex-cc').checked,
               voice: pop.querySelector('.sp-ex-voice').checked,
+              language: pref.language || undefined,
               signal: abortCtrl.signal,
             },
             (p) => {
@@ -177,9 +227,10 @@ export function enhanceSketchpad(pad, host, options = {}) {
           fill.style.width = '0%';
           msg.textContent = 'Preparing audio…';
           try {
+            const pref = options.voiceEngine?.getPreference?.() || {};
             const result = await options.exportAudio(
               pad,
-              { format: 'auto', signal: abortCtrl.signal },
+              { format: 'auto', language: pref.language || undefined, signal: abortCtrl.signal },
               (p) => {
                 const pct = Math.max(0, Math.min(100, Math.round(p.percent ?? 0)));
                 fill.style.width = `${pct}%`;
@@ -245,6 +296,20 @@ export function enhanceSketchpad(pad, host, options = {}) {
     const activeLesson = [...lessons].reverse().find((l) => cur >= l.firstLine) ?? lessons[0];
     if (activeLesson) sel.value = String(activeLesson.firstLine);
   };
+
+  // --- 3b. Sandboxed Iframe 1-Tap Full-Player Launch (Gemini Canvas / Claude Artifacts) ---
+  // Strictly hidden on top-level pages and whenever embedded audio exists (0% visual drift).
+  let launchPill = null;
+  if (noVoiceInFrame && typeof options.buildExternalPlayUrl === 'function') {
+    launchPill = document.createElement('a');
+    launchPill.className = 'sp-open-full';
+    launchPill.target = '_blank';
+    launchPill.rel = 'noopener noreferrer';
+    launchPill.textContent = 'Open with Voice & MP4 Export ↗';
+    launchPill.href = 'https://kushagarwal2910-lang.github.io/pencil/play/#paste';
+    options.buildExternalPlayUrl().then((url) => { if (url) launchPill.href = url; }).catch(() => {});
+    host.append(launchPill);
+  }
 
   // --- 4. Instant 2D Preview Frame (never show a blank cream card while paused or browsing beats/chapters) ---
   // Painting the paused preview leaves playback 100% intact because pressing Play sets playing=true

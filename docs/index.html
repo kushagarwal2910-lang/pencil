@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:,">
 <title>Pencil — Instant Lesson Viewer</title>
 <style>
   :root { --paper: #fbf8ef; --ink: #23262f; --soft: #6a6f7c; --blue: #2f5fc4; --line: #e2dccb; }
@@ -85,9 +86,10 @@
     if (typeof CompressionStream === 'function') {
       const cs = new CompressionStream('deflate-raw');
       const w = cs.writable.getWriter();
-      w.write(data);
-      w.close();
+      const wp = w.write(data).catch(() => {});
+      const cp = w.close().catch(() => {});
       const buf = await new Response(cs.readable).arrayBuffer();
+      await Promise.all([wp, cp]);
       return toB64Url(new Uint8Array(buf));
     }
     return toB64Url(data);
@@ -99,9 +101,11 @@
       try {
         const ds = new DecompressionStream('deflate-raw');
         const w = ds.writable.getWriter();
-        w.write(raw);
-        w.close();
-        return await new Response(ds.readable).text();
+        const wp = w.write(raw).catch(() => {});
+        const cp = w.close().catch(() => {});
+        const text = await new Response(ds.readable).text();
+        await Promise.all([wp, cp]);
+        return text;
       } catch { /* try uncompressed fallback */ }
     }
     return new TextDecoder().decode(raw);

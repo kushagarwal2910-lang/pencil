@@ -21,8 +21,8 @@ Never leave a mobile user stuck with a raw `.html` code dump! Pick the exact del
 
 | Environment | Exact Delivery Behavior |
 | --- | --- |
-| **ChatGPT Mobile APK & Web** *(Python sandbox, no mobile HTML popup)* | Write `/tmp/lesson.xml` or `/tmp/model.js` → run `static_qa.py` → run `encode_link.py` (or the 5-line Python stdlib `zlib`+`base64` encoder below) → reply with a 1–2 sentence answer + clickable **`[▶ Open Interactive Pencil Lesson](https://kushagarwal2910-lang.github.io/pencil/play/#v1...)`** link(s). **NEVER** dump raw `.html` code in chat and **NEVER** rely on a `sandbox:/mnt/data/*.html` link alone (ChatGPT Mobile APK opens `.html` downloads as raw code!). |
-| **Claude Mobile & Desktop** *(HTML Artifacts)* | Emit ONE self-contained inline HTML Artifact (instant native popup embedding the Pencil browser runtime + your compact `lesson.xml`/`model.js`) **AND** include the shareable `https://kushagarwal2910-lang.github.io/pencil/play/#v1...` link if a script generated it. |
+| **ChatGPT Mobile APK & Web** *(Python sandbox, no mobile HTML popup)* | Write `/tmp/lesson.xml` or `/tmp/model.js` → run the 8-line stdlib Python `zlib`+`base64` encoder WITH mandatory roundtrip `assert` (keeping every `#v1` URL strictly under **4,500 chars**, auto-splitting along `<scene>` boundaries if longer) → reply with a 1–2 sentence answer + clickable **`[▶ Open Interactive Pencil Lesson](https://kushagarwal2910-lang.github.io/pencil/play/#v1...)`** link(s). **NEVER** dump raw `.html` code or `.html` download links in ChatGPT. |
+| **Gemini Chat, Claude Artifacts, DeepSeek, Kimi** *(Zero-Script HTML Preview/Canvas)* | **Run ZERO scripts and ZERO base64!** Output ONE ~18-line HTML artifact putting raw `<lesson>...</lesson>` inside `<script id="pencil-src" type="text/pencil-xml">` (or raw 3D body inside `<script id="pencil-src" type="text/pencil-3d">`) + our CDN runtime calling `window.PencilRuntime.mountFromElement('#pad','#pencil-src')`. Instant interactive popup with zero script-execution refusals! |
 | **Gemini Task Mode / Canvas** | Build the native instant Canvas popup (`lesson.html` via Tier 1 `sketchpad.mjs make`) **AND** print the optional shareable GitHub Pages `#v1` link (`make` outputs it automatically). |
 | **Desktop CLIs** *(Claude Code, Cursor, Codex, Antigravity, Gemini CLI)* | Build local `lesson.html` with Chromium contact-sheet QA + pre-baked neural voice (`sketchpad.mjs make`) **AND** print the shareable GitHub Pages `#v1` link (`sketchpad.mjs link`). |
 | **Text-Only Mobile Chat LLMs** *(no Python, no Node, no Artifacts)* | Output ONE clean fenced `lesson.xml` or `model.js` code block + a 1-tap **`[▶ Paste & Play in Pencil](https://kushagarwal2910-lang.github.io/pencil/play/#paste)`** link (one tap reads the clipboard and launches full-screen). |
@@ -76,12 +76,14 @@ Write spoken narration and labels in the student's language (`en`, `hi`, `es`, `
    - For lessons ≤ 8 KB compressed, outputs ONE clickable link:
      `[▶ Open Interactive Pencil Lesson](https://kushagarwal2910-lang.github.io/pencil/play/#v1.<mode>.<lang>.<opts>.<payload>)`
    - For **long / multi-chapter lessons (> 8 KB compressed)**, NEVER truncate or simplify! `encode_link.py` automatically splits at chapter / `<scene>` boundaries (carrying forward shared `<part>` definitions) and prints clickable `Chapter 1/N ... Chapter N/N` links (`#v1.part.<lessonId>.<idx>.<total>...`) that auto-stitch in the user's browser via IndexedDB! Pass `--bundle-out /mnt/data/lesson.pencil` if the user also wants a 1-file offline bundle.
-   - **Minimal 5-line stdlib fallback** (if only raw `lesson.xml`/`model.js` is in memory without `encode_link.py`):
+   - **Mandatory Roundtrip 8-line stdlib encoder** (strictly under 4,500 chars; guarantees `atob()` / decoder can NEVER fail):
      ```python
      import zlib, base64
      raw = open('/tmp/lesson.xml', 'rb').read()
      co = zlib.compressobj(9, zlib.DEFLATED, -15)
-     b64 = base64.urlsafe_b64encode(co.compress(raw) + co.flush()).decode().rstrip('=')
+     b64 = base64.urlsafe_b64encode(co.compress(raw) + co.flush()).decode('ascii').rstrip('=')
+     pad = '=' * (-len(b64) % 4)
+     assert zlib.decompress(base64.urlsafe_b64decode(b64 + pad), -15) == raw
      print(f"[▶ Open Interactive Pencil Lesson](https://kushagarwal2910-lang.github.io/pencil/play/#v1.2d.en.cc1v1.{b64})")
      ```
 3. **In-Chat Delivery Rules**:
@@ -105,8 +107,22 @@ Useful flags:
 1. **Timing-Sync Delta Check**: `make` automatically runs `scripts/timing-qa.mjs` (`EMPTY_BEAT`, `ZERO_VISUAL_DELTA`, `PREMATURE_NARRATION`, `OVERLOADED_SENTENCE`). Fix every error!
 2. **Visual Sheet Inspection**: Open every generated check sheet JPG (`lesson-check/*.jpg`) and judge strictly by [references/check.md](references/check.md).
 
-### C. Claude Artifacts (Mobile & Desktop)
-Emit ONE self-contained HTML Artifact embedding your compact `lesson.xml`/`model.js` payload + `<script src="https://cdn.jsdelivr.net/gh/kushagarwal2910-lang/pencil@main/dist/pencil-browser-runtime.min.js"></script>` calling `window.PencilRuntime.mount(document.getElementById('pad'), payload, { captions: 'on' })`.
+### C. Zero-Script HTML Artifacts (Gemini Chat/Canvas, Claude Mobile & Desktop, DeepSeek, Kimi)
+Emit ONE ~18-line self-contained HTML artifact — zero scripts executed, zero base64, instant interactive popup:
+```html
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Lesson Title</title>
+<style>html,body{margin:0;height:100%;background:#fbf8ef}#pad{height:100vh;height:100dvh}</style></head>
+<body>
+<main id="pad"></main>
+<script id="pencil-src" type="text/pencil-xml" data-lang="en" data-captions="on">
+<lesson title="Lesson Title">...</lesson>
+</script>
+<script src="https://cdn.jsdelivr.net/gh/kushagarwal2910-lang/pencil@main/dist/pencil-browser-runtime.min.js" onerror="var s=document.createElement('script');s.src='https://kushagarwal2910-lang.github.io/pencil/pencil-browser-runtime-full.min.js';document.head.append(s);"></script>
+<script>(function go(){if(!window.PencilRuntime)return setTimeout(go,40);window.PencilRuntime.mountFromElement('#pad','#pencil-src');})();</script>
+</body></html>
+```
+*(For 3D models, use `type="text/pencil-3d" data-title="Model Title"` and place only the `model.js` body statements inside.)*
 
 ---
 

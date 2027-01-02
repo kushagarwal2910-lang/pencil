@@ -1,11 +1,12 @@
 /**
- * Standalone Audio Exporter & On-Demand Client-Side Neural TTS Synthesis for Pencil.
+ * 4-Tier Real-Audio Synthesis & Standalone Audio Exporter for Pencil.
  *
- * - Priority 1: Uses pre-baked Layer 1 neural audio embedded in line.sound (from make --tts auto / .pencil bundle).
- * - Priority 2: On #v1 link pages (no embedded MP3s), synthesizes real spoken neural audio on demand
- *               directly in the browser via @mintplex-labs/piper-tts-web (WASM/ONNX, OPFS cached, zero API key!)
- *               and attaches each clip to line.sound so playback, MP4 muxing, and Audio download reuse it.
- * - Priority 3: If offline & uncached, cleanly falls back to a timed beat-cue WAV/M4A track (never crashes or emits corrupt files).
+ * - Tier A: Pre-baked embedded audio (line.sound.data from Tier 1 CLI / Gemini Task Mode).
+ * - Tier C: Optional zero-cost Cloudflare Edge-TTS Worker proxy (100+ studio voices <300ms).
+ * - Tier B: 100% client-side offline neural TTS via @mintplex-labs/piper-tts-web (WASM/ONNX)
+ *           with automatic OPFS caching + direct HuggingFace rhasspy/piper-voices support
+ *           for Hindi (hi_IN-pratham-medium, hi_IN-rohan-medium) and 35+ languages!
+ * - Fallback: Timed beat-cue audio ONLY when completely offline with zero cached models.
  */
 const AUDIO_SAMPLE_RATE = 48000;
 const AUDIO_SENTENCE_PAUSE = 0.2;
@@ -27,7 +28,16 @@ const PIPER_VOICE_MAP = {
   uk: 'uk_UK-ukrainian_tts-medium',
   tr: 'tr_TR-dfki-medium',
   vi: 'vi_VN-vais1000-medium',
+  ne: 'ne_NP-google-medium',
 };
+
+// Voices hosted on official HuggingFace rhasspy/piper-voices that are missing from diffusionstudio's older mirror.
+const RHASSPY_EXTRA_VOICES = {
+  'hi_IN-pratham-medium': 'hi/hi_IN/pratham/medium/hi_IN-pratham-medium.onnx',
+  'hi_IN-rohan-medium': 'hi/hi_IN/rohan/medium/hi_IN-rohan-medium.onnx',
+  'hi_IN-priyamvada-medium': 'hi/hi_IN/priyamvada/medium/hi_IN-priyamvada-medium.onnx',
+};
+const RHASSPY_HF_BASE = 'https://huggingface.co/rhasspy/piper-voices/resolve/main';
 
 const PIPER_WASM_PATHS = {
   onnxWasm: 'https://cdn.jsdelivr.net/npm/onnxruntime-web/dist/',
@@ -38,6 +48,8 @@ const PIPER_WASM_PATHS = {
 let __piperLoader = null;
 let __piperSession = null;
 let __piperSessionVoice = '';
+let __piperMutex = Promise.resolve();
+const __sentenceAudioCache = new Map();
 
 function __audioCheckAbort(signal) {
   if (signal?.aborted) {
@@ -67,14 +79,194 @@ function __audioSlug(text) {
 }
 
 function __pickPiperVoice(language, overrideVoice) {
-  if (overrideVoice) return overrideVoice;
+  if (overrideVoice && overrideVoice !== 'auto') return overrideVoice;
   const base = String(language || 'en').toLowerCase().split(/[-_]/)[0];
   return PIPER_VOICE_MAP[base] || PIPER_VOICE_MAP.en;
 }
 
+function __getConfiguredProxy(explicitUrl) {
+  if (explicitUrl) return explicitUrl;
+  if (typeof globalThis !== 'undefined' && globalThis.__PENCIL_TTS_PROXY__) return globalThis.__PENCIL_TTS_PROXY__;
+  try {
+    const qp = new URLSearchParams(location.search).get('ttsProxy');
+    if (qp) return qp;
+  } catch { /* ignore */ }
+  try {
+    return window.localStorage?.getItem('pencil-tts-proxy') || '';
+  } catch {
+    return '';
+  }
+}
+
+async function __writeOpfsPiperFile(filename, blob) {
+  if (!navigator.storage?.getDirectory) return false;
+  const root = await navigator.storage.getDirectory();
+  const dir = await root.getDirectoryHandle('piper', { create: true });
+  const fh = await dir.getFileHandle(filename, { create: true });
+  const writable = await fh.createWritable();
+  await writable.write(blob);
+  await writable.close();
+  return true;
+}
+
+async function __hasOpfsPiperFile(filename) {
+  try {
+    if (!navigator.storage?.getDirectory) return false;
+    const root = await navigator.storage.getDirectory();
+    const dir = await root.getDirectoryHandle('piper', { create: true });
+    const fh = await dir.getFileHandle(filename);
+    const f = await fh.getFile();
+    return f.size > 100;
+  } catch {
+    return false;
+  }
+}
+
+/** Pre-cache official rhasspy/piper-voices ONNX + JSON into OPFS so Hindi & new languages work natively in piper-tts-web. */
+async function __ensureRhasspyVoiceInOpfs(voiceId, onProgress) {
+  const rel = RHASSPY_EXTRA_VOICES[voiceId];
+  if (!rel) return;
+  const onnxName = rel.split('/').at(-1);
+  const jsonName = `${onnxName}.json`;
+  if (!(await __hasOpfsPiperFile(jsonName))) {
+    const r = await fetch(`${RHASSPY_HF_BASE}/${rel}.json`);
+    if (!r.ok) throw new Error(`Voice config fetch failed (${r.status})`);
+    await __writeOpfsPiperFile(jsonName, await r.blob());
+  }
+  if (!(await __hasOpfsPiperFile(onnxName))) {
+    onProgress?.({ percent: 10, label: `Downloading ${voiceId.split('-')[0]} voice model (cached offline)…` });
+    const r = await fetch(`${RHASSPY_HF_BASE}/${rel}`);
+    if (!r.ok) throw new Error(`Voice model fetch failed (${r.status})`);
+    await __writeOpfsPiperFile(onnxName, await r.blob());
+  }
+}
+
+async function __probeDurationMs(arrBuf, fallbackMs = 2500) {
+  try {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return fallbackMs;
+    const ctx = new AC();
+    try {
+      const dec = await ctx.decodeAudioData(arrBuf.slice(0));
+      return Math.max(300, Math.round(dec.duration * 1000));
+    } finally {
+      try { await ctx.close(); } catch { /* ignore */ }
+    }
+  } catch {
+    return fallbackMs;
+  }
+}
+
+/**
+ * Synthesizes ONE sentence into `{ type, data (base64), durationMs, source }`.
+ * Priority: in-memory cache -> Tier C Cloudflare Edge-TTS proxy (if configured) -> Tier B Piper WASM (EN/HI/35+ langs).
+ */
+export async function synthesizeSentenceAudio(text, language = 'en', options = {}) {
+  const cleanText = String(text || '').trim();
+  if (!cleanText) return null;
+  const lang = String(language || 'en').toLowerCase();
+  const voiceKey = `${lang}|${options.piperVoice || 'auto'}|${cleanText}`;
+  if (__sentenceAudioCache.has(voiceKey)) return __sentenceAudioCache.get(voiceKey);
+
+  // Tier C — Optional zero-cost Cloudflare Edge-TTS Worker proxy (<300ms, 100+ studio voices).
+  const proxyUrl = __getConfiguredProxy(options.ttsProxyUrl);
+  if (proxyUrl) {
+    try {
+      __audioCheckAbort(options.signal);
+      const res = await fetch(proxyUrl, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ text: cleanText, language: lang, voice: options.edgeVoice || '' }),
+        signal: options.signal,
+      });
+      if (res.ok) {
+        const mime = res.headers.get('content-type') || 'audio/mpeg';
+        const arrBuf = await res.arrayBuffer();
+        if (arrBuf.byteLength > 200) {
+          const durationMs = await __probeDurationMs(arrBuf, Math.max(1200, cleanText.split(/\s+/).length * 420));
+          const clip = { type: mime.split(';')[0], data: __audioBytesToB64(new Uint8Array(arrBuf)), durationMs, source: 'edge-worker' };
+          __sentenceAudioCache.set(voiceKey, clip);
+          return clip;
+        }
+      }
+    } catch (err) {
+      if (err?.name === 'AbortError') throw err;
+      /* fall through cleanly to Tier B Piper WASM */
+    }
+  }
+
+  // Tier B — 100% Client-Side Offline Neural TTS (Piper VITS ONNX/WASM, serialized via mutex).
+  const runPiper = async () => {
+    __audioCheckAbort(options.signal);
+    if (__sentenceAudioCache.has(voiceKey)) return __sentenceAudioCache.get(voiceKey);
+
+    if (!__piperLoader) {
+      const url = options.piperUrl || 'https://cdn.jsdelivr.net/npm/@mintplex-labs/piper-tts-web/+esm';
+      __piperLoader = Promise.race([
+        import(/* @vite-ignore */ url),
+        new Promise((_, rej) => setTimeout(() => rej(new Error('Neural voice loader timed out')), 15000)),
+      ]).catch((err) => { __piperLoader = null; throw err; });
+    }
+    const tts = await __piperLoader;
+    if (!tts?.TtsSession && !tts?.predict) throw new Error('Piper TTS unavailable');
+
+    // Register rhasspy extra voices (Hindi etc.) on PATH_MAP so TtsSession recognizes them.
+    if (tts.PATH_MAP) {
+      for (const [k, v] of Object.entries(RHASSPY_EXTRA_VOICES)) {
+        if (!tts.PATH_MAP[k]) tts.PATH_MAP[k] = v;
+      }
+    }
+
+    let voiceId = __pickPiperVoice(lang, options.piperVoice);
+    if (tts.PATH_MAP && !tts.PATH_MAP[voiceId]) {
+      const base = lang.split(/[-_]/)[0];
+      voiceId = Object.keys(tts.PATH_MAP).find((k) => k.toLowerCase().startsWith(`${base}_`) && k.includes('medium'))
+        || Object.keys(tts.PATH_MAP).find((k) => k.toLowerCase().startsWith(`${base}_`))
+        || 'en_US-hfc_female-medium';
+    }
+
+    if (RHASSPY_EXTRA_VOICES[voiceId]) {
+      await __ensureRhasspyVoiceInOpfs(voiceId, options.onProgress);
+    }
+
+    let wavBlob = null;
+    if (tts.TtsSession) {
+      if (!__piperSession || __piperSessionVoice !== voiceId) {
+        if (tts.TtsSession._instance && __piperSessionVoice !== voiceId) {
+          try { tts.TtsSession._instance = null; } catch { /* ignore */ }
+        }
+        __piperSession = await tts.TtsSession.create({
+          voiceId,
+          wasmPaths: options.wasmPaths || PIPER_WASM_PATHS,
+          progress: (p) => {
+            if (p?.total) {
+              const pct = Math.round((p.loaded / p.total) * 100);
+              options.onProgress?.({ percent: Math.min(35, Math.round(pct * 0.35)), label: `Loading voice (${pct}%)…` });
+            }
+          },
+        });
+        __piperSessionVoice = voiceId;
+      }
+      wavBlob = await __piperSession.predict(cleanText);
+    } else {
+      wavBlob = await tts.predict({ text: cleanText, voiceId });
+    }
+    if (!wavBlob) throw new Error('Empty audio output');
+    const arrBuf = await wavBlob.arrayBuffer();
+    const durationMs = await __probeDurationMs(arrBuf, Math.max(1200, cleanText.split(/\s+/).length * 420));
+    const clip = { type: wavBlob.type || 'audio/wav', data: __audioBytesToB64(new Uint8Array(arrBuf)), durationMs, source: 'piper-wasm', voiceId };
+    __sentenceAudioCache.set(voiceKey, clip);
+    return clip;
+  };
+
+  const p = __piperMutex.then(runPiper, runPiper);
+  __piperMutex = p.catch(() => {});
+  return p;
+}
+
 /**
  * Ensures every sentence line in `pad` has real spoken audio attached to `line.sound`,
- * synthesizing on demand in-browser via Piper WASM when no pre-baked Layer 1 audio exists.
+ * using Tier A embedded -> Tier C Edge Worker -> Tier B Piper WASM.
  */
 export async function ensureVoiceAudio(pad, options = {}) {
   const signal = options.signal;
@@ -88,77 +280,32 @@ export async function ensureVoiceAudio(pad, options = {}) {
   });
   if (!missing.length) return { ready: true, source: 'embedded', count: lines.length };
 
-  // Dynamic import of Piper WASM (zero API key, caches voice ONNX model in OPFS after first fetch).
-  onProgress({ percent: 4, label: 'Loading in-browser neural voice…' });
+  onProgress({ percent: 4, label: 'Preparing neural voice…' });
+  let synthesized = 0;
+  let lastSource = 'piper-wasm';
   try {
-    if (!__piperLoader) {
-      const url = options.piperUrl || 'https://cdn.jsdelivr.net/npm/@mintplex-labs/piper-tts-web/+esm';
-      __piperLoader = Promise.race([
-        import(/* @vite-ignore */ url),
-        new Promise((_, rej) => setTimeout(() => rej(new Error('Neural TTS CDN timed out')), 12000)),
-      ]).catch((err) => { __piperLoader = null; throw err; });
-    }
-    const tts = await __piperLoader;
-    if (!tts?.TtsSession && !tts?.predict) throw new Error('Piper TTS API unavailable');
-
-    const resolvePiperVoice = (lang) => {
-      const want = __pickPiperVoice(lang, options.piperVoice);
-      const map = tts.PATH_MAP;
-      if (!map) return want;
-      if (map[want]) return want;
-      const base = String(lang || 'en').toLowerCase().split(/[-_]/)[0];
-      const match = Object.keys(map).find((k) => k.toLowerCase().startsWith(`${base}_`) && k.includes('medium'))
-        || Object.keys(map).find((k) => k.toLowerCase().startsWith(`${base}_`));
-      return match || 'en_US-hfc_female-medium';
-    };
-
-    const AC = window.AudioContext || window.webkitAudioContext;
-    const probeCtx = AC ? new AC() : null;
-    let synthesized = 0;
-    try {
-      for (let k = 0; k < missing.length; k++) {
-        __audioCheckAbort(signal);
-        const { i, line } = missing[k];
-        const voiceId = resolvePiperVoice(line.part?.row?.language || options.language);
-        onProgress({
-          percent: Math.round(8 + (k / missing.length) * 32),
-          label: `Synthesizing voice ${k + 1}/${missing.length}…`,
-        });
-        let wavBlob = null;
-        if (tts.TtsSession) {
-          if (!__piperSession || __piperSessionVoice !== voiceId) {
-            if (tts.TtsSession._instance && __piperSessionVoice !== voiceId) {
-              try { tts.TtsSession._instance = null; } catch { /* ignore */ }
-            }
-            __piperSession = await tts.TtsSession.create({
-              voiceId,
-              wasmPaths: options.wasmPaths || PIPER_WASM_PATHS,
-            });
-            __piperSessionVoice = voiceId;
-          }
-          wavBlob = await __piperSession.predict(line.say);
-        } else {
-          wavBlob = await tts.predict({ text: line.say, voiceId });
-        }
-        if (!wavBlob) continue;
-        const arrBuf = await wavBlob.arrayBuffer();
-        let durationMs = Math.round(line.slot * 920);
-        if (probeCtx) {
-          try {
-            const decoded = await probeCtx.decodeAudioData(arrBuf.slice(0));
-            durationMs = Math.max(300, Math.round(decoded.duration * 1000));
-          } catch { /* fallback slot duration */ }
-        }
-        const sound = { type: wavBlob.type || 'audio/wav', data: __audioBytesToB64(new Uint8Array(arrBuf)), durationMs };
-        pad.setLineSound?.(i, sound);
+    for (let k = 0; k < missing.length; k++) {
+      __audioCheckAbort(signal);
+      const { i, line } = missing[k];
+      const lang = options.language || line.part?.row?.language || 'en';
+      onProgress({
+        percent: Math.round(8 + (k / missing.length) * 34),
+        label: `Synthesizing voice ${k + 1}/${missing.length}…`,
+      });
+      const clip = await synthesizeSentenceAudio(line.say, lang, {
+        signal,
+        piperUrl: options.piperUrl,
+        piperVoice: options.piperVoice,
+        ttsProxyUrl: options.ttsProxyUrl,
+        onProgress,
+      });
+      if (clip?.data) {
+        pad.setLineSound?.(i, clip);
+        lastSource = clip.source || 'piper-wasm';
         synthesized++;
       }
-    } finally {
-      try { await probeCtx?.close?.(); } catch { /* ignore */ }
     }
-    if (synthesized > 0) {
-      return { ready: true, source: 'piper-wasm', count: synthesized };
-    }
+    if (synthesized > 0) return { ready: true, source: lastSource, count: synthesized };
   } catch (err) {
     if (err?.name === 'AbortError') throw err;
     return { ready: false, source: 'unavailable', error: err?.message || String(err), count: 0 };
@@ -183,7 +330,7 @@ export function encodeWavBlob(audioBuffer) {
   writeStr(8, 'WAVE');
   writeStr(12, 'fmt ');
   view.setUint32(16, 16, true);
-  view.setUint16(20, 1, true); // PCM
+  view.setUint16(20, 1, true);
   view.setUint16(22, numCh, true);
   view.setUint32(24, sampleRate, true);
   view.setUint32(28, sampleRate * blockAlign, true);
@@ -205,7 +352,6 @@ export function encodeWavBlob(audioBuffer) {
   return new Blob([buf], { type: 'audio/wav' });
 }
 
-/** Synthesizes gentle acoustic beat-pacing chimes at sentence boundaries ONLY if completely offline with no TTS. */
 async function buildBeatCueBuffer(lines) {
   const OAC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
   if (!OAC) throw new Error('Web Audio API unavailable in this browser.');
@@ -235,13 +381,9 @@ async function buildBeatCueBuffer(lines) {
   return offline.startRendering();
 }
 
-/**
- * Exports a single continuous standalone audio track for the entire lesson (all chapters/scenes).
- * Uses Mediabunny AAC (.m4a) when WebCodecs AudioEncoder supports AAC, else universal 16-bit PCM (.wav).
- */
 export async function exportLessonAudio(pad, config = {}, onProgress = () => {}) {
   const signal = config.signal;
-  const format = config.format || 'auto'; // 'auto' | 'wav' | 'm4a'
+  const format = config.format || 'auto';
   const lines = pad.getLines?.() || [];
   if (!lines.length) throw new Error('No lesson sentences loaded.');
 
@@ -250,8 +392,10 @@ export async function exportLessonAudio(pad, config = {}, onProgress = () => {})
   if (!pad.hasRecordedAudio?.()) {
     const synth = await ensureVoiceAudio(pad, {
       signal,
+      language: config.language,
       piperUrl: config.piperUrl,
       piperVoice: config.piperVoice,
+      ttsProxyUrl: config.ttsProxyUrl,
       onProgress: (p) => onProgress({ percent: p.percent, label: p.label }),
     });
     sourceKind = synth.source;
@@ -309,7 +453,6 @@ export async function exportLessonAudio(pad, config = {}, onProgress = () => {})
   const title = pad.getLessons?.()?.[0]?.title || document.title || 'pencil-lesson';
   const mb = globalThis.__PencilMediabunny;
 
-  // Prefer M4A (AAC) via Mediabunny when supported and format !== 'wav'.
   if (format !== 'wav' && mb?.Output && mb?.Mp4OutputFormat && mb?.AudioBufferSource && typeof AudioEncoder === 'function') {
     let aacOk = false;
     try {
@@ -354,6 +497,7 @@ export async function exportLessonAudio(pad, config = {}, onProgress = () => {})
 }
 
 if (typeof globalThis !== 'undefined') {
+  globalThis.__pencilSynthesizeSentence = synthesizeSentenceAudio;
   globalThis.__pencilEnsureVoiceAudio = ensureVoiceAudio;
   globalThis.__pencilExportAudio = exportLessonAudio;
 }

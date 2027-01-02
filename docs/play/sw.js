@@ -1,4 +1,4 @@
-const CACHE = 'pencil-play-v1';
+const CACHE = 'pencil-play-v2';
 const ASSETS = ['./', './index.html', './inflate-raw.js', '../pencil-browser-runtime-full.min.js'];
 
 self.addEventListener('install', (e) => {
@@ -19,16 +19,17 @@ self.addEventListener('fetch', (e) => {
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
+  // Network-first so mobile phones always get fixes immediately on first tap,
+  // with instant cache fallback when offline.
   e.respondWith(
-    caches.match(req).then((hit) => {
-      const fresh = fetch(req).then((res) => {
+    fetch(req)
+      .then((res) => {
         if (res && res.ok) {
           const clone = res.clone();
           caches.open(CACHE).then((c) => c.put(req, clone)).catch(() => {});
         }
         return res;
-      }).catch(() => hit);
-      return hit || fresh;
-    }),
+      })
+      .catch(() => caches.match(req)),
   );
 });

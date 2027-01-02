@@ -38,13 +38,14 @@ ${exportJs}
 ${enhanceJs}
 const __opts = ${optsJson};
 const __host = document.getElementById('pad');
-const __voice = createVoiceEngine({ offlineTts: __opts.offlineTts });
+let __voiceStatus = () => {};
+const __voice = createVoiceEngine({ offlineTts: __opts.offlineTts, onStatus: (m) => __voiceStatus(m) });
 let __ext = null;
 window.pad = mountSketchpad(__host, { voiceEngine: __voice, onSentence: () => __ext?.refreshChapters?.() });
 window.__pencilExportMp4 = exportLessonToMp4;
 window.__pencilExportAudio = typeof exportLessonAudio === 'function' ? exportLessonAudio : null;
 for (const lesson of ${data}) window.pad.load(lesson);
-__ext = enhanceSketchpad(window.pad, __host, { captions: __opts.captions, exportMp4: exportLessonToMp4, exportAudio: window.__pencilExportAudio });
+__ext = enhanceSketchpad(window.pad, __host, { captions: __opts.captions, voiceEngine: __voice, onBindVoiceStatus: (fn) => { __voiceStatus = fn; }, exportMp4: exportLessonToMp4, exportAudio: window.__pencilExportAudio });
 __ext?.refreshChapters?.();
 </script></body></html>`;
 }

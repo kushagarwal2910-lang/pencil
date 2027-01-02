@@ -25,15 +25,18 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from static_qa import extract_defined_parts, unwrap_model_3d, verify_lesson
 
 DEFAULT_BASE_URL = "https://kushagarwal2910-lang.github.io/pencil/play/"
-DEFAULT_MAX_COMPRESSED_BYTES = 8000  # ~10,667 base64url chars — safe across mobile chat link parsers
+# Keep every single #v1 URL strictly under 4,500 chars (~3,250 compressed bytes) so mobile chat Markdown parsers never clip it.
+DEFAULT_MAX_COMPRESSED_BYTES = 3250
 
 
 def deflate_raw_b64url(text: str) -> tuple[str, int]:
-    """Raw deflate (wbits=-15, matches DecompressionStream('deflate-raw')) + unpadded base64url."""
+    """Raw deflate (wbits=-15, matches DecompressionStream('deflate-raw')) + unpadded base64url with mandatory roundtrip check."""
     raw = text.encode("utf-8")
     co = zlib.compressobj(level=9, method=zlib.DEFLATED, wbits=-15)
     comp = co.compress(raw) + co.flush()
     b64 = base64.urlsafe_b64encode(comp).decode("ascii").rstrip("=")
+    pad = "=" * (-len(b64) % 4)
+    assert zlib.decompress(base64.urlsafe_b64decode(b64 + pad), -15) == raw, "Roundtrip deflate/base64url verification failed"
     return b64, len(comp)
 
 

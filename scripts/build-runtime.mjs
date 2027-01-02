@@ -60,7 +60,7 @@ import { compileDrawing, withParts } from './kits/2d/kit.ts';
 import { cleanScene, refusal, runnable } from './kits/3d/brief3d.ts';
 import { mountSketchpad } from './player/sketchpad.js';
 import { createVoiceEngine } from './player/voice-engine.js';
-import { ensureVoiceAudio, exportLessonAudio } from './player/export-audio.js';
+import { ensureVoiceAudio, exportLessonAudio, synthesizeSentenceAudio } from './player/export-audio.js';
 import { exportLessonToMp4 } from './player/export-mp4.js';
 import { enhanceSketchpad } from './player/enhancements.js';
 
@@ -221,13 +221,49 @@ async function compilePayload(payload, sharedDrawn = []) {
   return [{ title: title || commentTitle || '3D Model', language: lang, parts: [{ kind: 'model', page, say: says.length ? says : ['Interactive 3D model.'], doubts: [], picture: '' }] }];
 }
 
+async function buildSharePlayUrl(payload, options = {}) {
+  const base = options.playBaseUrl || 'https://kushagarwal2910-lang.github.io/pencil/play/';
+  const item = Array.isArray(payload) ? null : payload;
+  let mode = 'bundle', lang = 'en', text = '';
+  if (typeof payload === 'string') {
+    text = payload;
+    mode = /<(scene|svg|say)\\b/i.test(text) ? '2d' : '3d';
+  } else if (item && item.source) {
+    text = String(item.source);
+    mode = item.kind || (/<(scene|svg|say)\\b/i.test(text) ? '2d' : '3d');
+    lang = String(item.language || 'en').replace(/[^a-zA-Z0-9-]/g, '').toLowerCase() || 'en';
+    if (mode === '3d' && item.title && !/^\\/\\/\\s*TITLE:/m.test(text)) text = '// TITLE: ' + item.title + '\\n' + text;
+  } else {
+    text = JSON.stringify(payload);
+    lang = String((Array.isArray(payload) ? payload[0]?.language : payload?.language) || 'en').replace(/[^a-zA-Z0-9-]/g, '').toLowerCase() || 'en';
+  }
+  const opts = (options.captions === 'off' ? 'cc0' : 'cc1') + (options.sound === false ? 'v0' : 'v1');
+  const rawBytes = new TextEncoder().encode(text);
+  if (typeof CompressionStream === 'function') {
+    const cs = new CompressionStream('deflate-raw');
+    const w = cs.writable.getWriter();
+    w.write(rawBytes);
+    w.close();
+    const comp = new Uint8Array(await new Response(cs.readable).arrayBuffer());
+    let bin = '';
+    for (let i = 0; i < comp.length; i += 0x8000) bin += String.fromCharCode.apply(null, comp.subarray(i, i + 0x8000));
+    const b64 = btoa(bin).replace(/\\+/g, '-').replace(/\\//g, '_').replace(/=+$/, '');
+    return base + '#v1.' + mode + '.' + lang + '.' + opts + '.' + b64;
+  }
+  return base + '#v2.' + mode + '.' + lang + '.' + opts + '.' + encodeURIComponent(text);
+}
+
 async function mount(host, payload, options = {}) {
   ensureStyles();
-  // Wait briefly for Kit Hand woff2 font so SVG label getBBox() measurements are exact.
   if (document.fonts?.ready) {
     await Promise.race([document.fonts.ready, new Promise((r) => setTimeout(r, 1200))]).catch(() => {});
   }
-  const voice = createVoiceEngine({ offlineTts: options.offlineTts || 'none' });
+  let statusSink = () => {};
+  const voice = createVoiceEngine({
+    offlineTts: options.offlineTts || 'piper',
+    ttsProxyUrl: options.ttsProxyUrl || '',
+    onStatus: (msg) => statusSink(msg),
+  });
   let ext = null;
   const pad = mountSketchpad(host, {
     voiceEngine: voice,
@@ -238,18 +274,35 @@ async function mount(host, payload, options = {}) {
   window.__pencilExportMp4 = exportLessonToMp4;
   window.__pencilExportAudio = exportLessonAudio;
   window.__pencilEnsureVoiceAudio = ensureVoiceAudio;
+  window.__pencilSynthesizeSentence = synthesizeSentenceAudio;
   const lessons = await compilePayload(payload);
   for (const l of lessons) pad.load(l);
   ext = enhanceSketchpad(pad, host, {
     captions: options.captions,
+    voiceEngine: voice,
+    onBindVoiceStatus: (fn) => { statusSink = fn; },
     exportMp4: exportLessonToMp4,
     exportAudio: exportLessonAudio,
+    buildExternalPlayUrl: () => buildSharePlayUrl(payload, options),
   });
   ext?.refreshChapters?.();
-  return { pad, enhancements: ext, lessons };
+  return { pad, enhancements: ext, lessons, voice };
 }
 
-window.PencilRuntime = { version: '2.1.0', mount, compilePayload, parseXmlLesson, buildModelPageInBrowser, exportMp4: exportLessonToMp4, exportAudio: exportLessonAudio, ensureVoiceAudio };
+async function mountFromElement(hostOrSel, srcOrSel, options = {}) {
+  const host = typeof hostOrSel === 'string' ? document.querySelector(hostOrSel) : hostOrSel;
+  const srcEl = typeof srcOrSel === 'string' ? document.querySelector(srcOrSel) : srcOrSel;
+  if (!host || !srcEl) throw new Error('Could not find lesson host or source element.');
+  const type = (srcEl.getAttribute('type') || '').toLowerCase();
+  const kind = type.includes('3d') || type.includes('javascript') ? '3d' : type.includes('xml') || type.includes('2d') ? '2d' : undefined;
+  const title = srcEl.getAttribute('data-title') || '';
+  const language = srcEl.getAttribute('data-lang') || document.documentElement.lang || 'en';
+  const captions = srcEl.getAttribute('data-captions') || options.captions || 'on';
+  const payload = { kind, title, language, source: srcEl.textContent || '' };
+  return mount(host, payload, { ...options, captions });
+}
+
+window.PencilRuntime = { version: '2.2.0', mount, mountFromElement, compilePayload, parseXmlLesson, buildModelPageInBrowser, exportMp4: exportLessonToMp4, exportAudio: exportLessonAudio, ensureVoiceAudio, synthesizeSentenceAudio };
 `;
 
   // Prepend mediabunny vendor global cleanly via banner so export-mp4.js finds it.

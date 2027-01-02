@@ -678,10 +678,15 @@ import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync as readFileSync2, writeFileSync } from "node:fs";
 import { basename, dirname, resolve } from "node:path";
 import { pathToFileURL as pathToFileURL3 } from "node:url";
-import { deflateRawSync } from "node:zlib";
+import { deflateRawSync, inflateRawSync } from "node:zlib";
 function deflateRawB64Url(text) {
-  const buf = deflateRawSync(Buffer.from(String(text || ""), "utf8"), { level: 9 });
+  const raw = Buffer.from(String(text || ""), "utf8");
+  const buf = deflateRawSync(raw, { level: 9 });
   const b64 = buf.toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  const norm2 = b64.replace(/-/g, "+").replace(/_/g, "/");
+  const padded = norm2 + "=".repeat((4 - norm2.length % 4) % 4);
+  const check = inflateRawSync(Buffer.from(padded, "base64"));
+  if (!check.equals(raw)) throw new Error("Roundtrip deflate/base64url verification failed");
   return { b64, bytes: buf.length };
 }
 function sanitizeLang(lang = "en") {
@@ -876,7 +881,7 @@ var init_encode_link = __esm({
   async "scripts/encode-link.mjs"() {
     await init_static_qa();
     DEFAULT_BASE_URL = "https://kushagarwal2910-lang.github.io/pencil/play/";
-    DEFAULT_MAX_COMPRESSED_BYTES = 8e3;
+    DEFAULT_MAX_COMPRESSED_BYTES = 3250;
     if (process.argv[1] && import.meta.url === pathToFileURL3(process.argv[1]).href) {
       const args = process.argv.slice(2);
       const files = [];
@@ -940,7 +945,7 @@ import * as https from "node:https";
 import { BlockList, isIP } from "node:net";
 import { dirname as dirname2, join } from "node:path";
 import { pathToFileURL as pathToFileURL4 } from "node:url";
-import { brotliDecompressSync, gunzipSync, inflateRawSync, inflateSync } from "node:zlib";
+import { brotliDecompressSync, gunzipSync, inflateRawSync as inflateRawSync2, inflateSync } from "node:zlib";
 async function readSource(source, options) {
   if ("text" in source) return { name: source.name ?? "pasted text", kind: "text", parts: cut(source.text), pictures: [] };
   if ("url" in source) {
@@ -1043,7 +1048,7 @@ function unzip(data) {
       const e = entries.get(name.replace(/^\//, ""));
       if (!e) return void 0;
       const from = e.at + 30 + data.readUInt16LE(e.at + 26) + data.readUInt16LE(e.at + 28), raw = data.subarray(from, from + e.size);
-      const out = e.method === 0 ? raw : inflateRawSync(raw, { maxOutputLength: Math.max(1, left) });
+      const out = e.method === 0 ? raw : inflateRawSync2(raw, { maxOutputLength: Math.max(1, left) });
       left -= out.length;
       return out;
     }
@@ -4376,13 +4381,14 @@ ${exportJs}
 ${enhanceJs}
 const __opts = ${optsJson};
 const __host = document.getElementById('pad');
-const __voice = createVoiceEngine({ offlineTts: __opts.offlineTts });
+let __voiceStatus = () => {};
+const __voice = createVoiceEngine({ offlineTts: __opts.offlineTts, onStatus: (m) => __voiceStatus(m) });
 let __ext = null;
 window.pad = mountSketchpad(__host, { voiceEngine: __voice, onSentence: () => __ext?.refreshChapters?.() });
 window.__pencilExportMp4 = exportLessonToMp4;
 window.__pencilExportAudio = typeof exportLessonAudio === 'function' ? exportLessonAudio : null;
 for (const lesson of ${data}) window.pad.load(lesson);
-__ext = enhanceSketchpad(window.pad, __host, { captions: __opts.captions, exportMp4: exportLessonToMp4, exportAudio: window.__pencilExportAudio });
+__ext = enhanceSketchpad(window.pad, __host, { captions: __opts.captions, voiceEngine: __voice, onBindVoiceStatus: (fn) => { __voiceStatus = fn; }, exportMp4: exportLessonToMp4, exportAudio: window.__pencilExportAudio });
 __ext?.refreshChapters?.();
 </script></body></html>`;
 }

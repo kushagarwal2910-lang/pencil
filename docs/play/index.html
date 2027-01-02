@@ -7,52 +7,65 @@
 <link rel="icon" href="data:,">
 <title>Pencil — Interactive Lesson Player</title>
 <style>
-  :root { --paper: #fbf8ef; --ink: #23262f; --soft: #6a6f7c; --blue: #2f5fc4; --line: #e2dccb; }
+  :root { --paper: #fbf8ef; --ink: #1d212b; --soft: #636875; --blue: #2f5fc4; --line: #e4decb; }
   * { box-sizing: border-box; }
-  html, body { margin: 0; height: 100%; background: var(--paper); color: var(--ink); font: 16px/1.5 system-ui, 'Segoe UI', sans-serif; }
+  html, body { margin: 0; height: 100%; background: var(--paper); color: var(--ink); font: 16px/1.5 -apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, 'Segoe UI', sans-serif; }
   #pad { position: fixed; inset: 0; height: 100vh; height: 100dvh; }
 
-  /* Paste / File-Drop Loader Sheet (strictly hidden during #v1 lesson playback) */
+  /* Consumer-Grade Fallback / Paste Sheet (strictly hidden during #v1/#v2 playback: 0% drift!) */
   #loader {
-    position: fixed; inset: 0; z-index: 50; display: none; place-items: center; padding: 18px;
+    position: fixed; inset: 0; z-index: 50; display: none; place-items: center; padding: 20px;
     background: var(--paper);
     background-image: radial-gradient(#d9d2bf 1px, transparent 1.4px);
     background-size: 26px 26px;
   }
   #loader.show { display: grid; }
   .card {
-    width: min(680px, 100%); background: #fff; border-radius: 20px;
-    padding: 22px; box-shadow: 0 0 0 2px var(--line), 0 12px 32px #00000014;
+    width: min(520px, 100%); background: #fff; border-radius: 24px;
+    padding: 28px 24px 22px; box-shadow: 0 0 0 1px #0000000f, 0 18px 44px #00000014;
+    text-align: center;
   }
-  .card h1 { margin: 0 0 4px; font-size: 24px; letter-spacing: -0.01em; }
-  .card p.sub { margin: 0 0 14px; color: var(--soft); font-size: 14px; }
+  .badge-mark {
+    width: 48px; height: 48px; border-radius: 14px; margin: 0 auto 14px;
+    background: #eef3fd; color: var(--blue); display: grid; place-items: center;
+  }
+  .card h1 { margin: 0 0 6px; font-size: 24px; font-weight: 700; letter-spacing: -0.02em; }
+  .card p.sub { margin: 0 0 18px; color: var(--soft); font-size: 15px; line-height: 1.45; }
+  .notice {
+    display: none; margin: 0 0 16px; padding: 11px 14px; border-radius: 14px;
+    background: #fff6e6; color: #7a4b00; border: 1px solid #f2d9a8;
+    font-size: 13.5px; line-height: 1.4; text-align: left;
+  }
+  .notice.show { display: block; }
   .clip-btn {
-    width: 100%; border: 0; border-radius: 14px; padding: 13px 18px; margin-bottom: 12px;
-    background: var(--blue); color: #fff; font: 600 15px system-ui, sans-serif; cursor: pointer;
-    display: flex; align-items: center; justify-content: center; gap: 8px;
+    width: 100%; border: 0; border-radius: 16px; padding: 15px 20px; margin-bottom: 14px;
+    background: var(--blue); color: #fff; font: 600 16px inherit; cursor: pointer;
+    display: flex; align-items: center; justify-content: center; gap: 9px;
+    box-shadow: 0 6px 18px #2f5fc433; transition: background 0.15s, transform 0.1s;
   }
-  .clip-btn:hover { background: #274fa6; }
+  .clip-btn:hover { background: #2650ab; }
+  .clip-btn:active { transform: scale(0.99); }
   textarea#src {
-    width: 100%; min-height: 200px; resize: vertical; padding: 12px;
-    border-radius: 12px; border: 1.5px solid var(--line); font: 13px/1.45 ui-monospace, Consolas, monospace;
-    background: #fcfaf4; color: var(--ink);
+    width: 100%; min-height: 112px; max-height: 240px; resize: vertical; padding: 12px 14px;
+    border-radius: 14px; border: 1.5px solid var(--line); font: 13.5px/1.45 inherit;
+    background: #fcfaf4; color: var(--ink); outline: none; text-align: left;
   }
-  .row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; align-items: center; }
+  textarea#src:focus { border-color: var(--blue); background: #fff; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; align-items: center; justify-content: center; }
   .btn {
-    border: 0; border-radius: 12px; padding: 9px 15px; font: 600 14px system-ui, sans-serif;
-    cursor: pointer; background: #eef0f5; color: var(--ink);
+    border: 1px solid #e2e5ed; border-radius: 11px; padding: 8px 13px; font: 500 13px inherit;
+    cursor: pointer; background: #fff; color: var(--soft); transition: color 0.15s, border-color 0.15s, background 0.15s;
   }
-  .btn:hover { background: #e3e7f0; }
-  .btn.primary { background: var(--blue); color: #fff; }
-  .btn.primary:hover { background: #274fa6; }
-  #err { color: #b53024; font-size: 13px; margin-top: 8px; min-height: 1.2em; }
-  #meta { color: var(--soft); font-size: 12px; margin-left: auto; }
+  .btn:hover { color: var(--ink); border-color: #c5cbd8; background: #f8f9fc; }
+  .btn.go { color: var(--blue); border-color: #2f5fc440; background: #f2f6fe; font-weight: 600; }
+  .btn.go:hover { background: #e5eefc; }
+  #meta { margin-top: 12px; color: #8c919e; font-size: 12px; }
 
   /* Subtle Multi-Chapter Chained Drawer (strictly hidden on single-link lessons: 0% visual drift!) */
   #partBadge {
     position: fixed; top: 12px; left: 14px; z-index: 35; display: none;
     align-items: center; gap: 6px; padding: 6px 12px; border-radius: 999px; border: 0;
-    background: #fffffff2; color: var(--ink); font: 600 13px system-ui, sans-serif;
+    background: #fffffff2; color: var(--ink); font: 600 13px inherit;
     box-shadow: 0 0 0 1px #0000001a, 0 4px 16px #00000014; cursor: pointer;
   }
   #partBadge.show { display: inline-flex; }
@@ -62,7 +75,7 @@
     width: min(320px, calc(100vw - 28px)); max-height: 68vh; overflow: auto;
     padding: 14px; border-radius: 16px; background: #fffffff7; color: var(--ink);
     box-shadow: 0 0 0 1px #0000001a, 0 14px 36px #00000024;
-    font: 13px/1.4 system-ui, sans-serif;
+    font: 13px/1.4 inherit;
   }
   #partDrawer.open { display: block; }
   .pd-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; font-weight: 600; font-size: 14px; }
@@ -70,54 +83,59 @@
   .pd-list { list-style: none; margin: 0 0 10px; padding: 0; display: flex; flex-direction: column; gap: 5px; }
   .pd-item {
     display: flex; align-items: center; gap: 8px; padding: 7px 10px; border-radius: 10px;
-    border: 1px solid #e7e9ef; background: #fff; font: 500 13px system-ui, sans-serif; color: var(--ink);
+    border: 1px solid #e7e9ef; background: #fff; font: 500 13px inherit; color: var(--ink);
     cursor: pointer; text-align: left; width: 100%;
   }
   .pd-item:hover { border-color: var(--blue); background: #f3f7ff; }
   .pd-item.active { border-color: var(--blue); background: #eef3fd; color: var(--blue); font-weight: 600; }
   .pd-item.missing { opacity: 0.55; cursor: default; background: #f7f8fa; }
   .pd-actions { display: flex; gap: 6px; flex-wrap: wrap; }
-  .pd-actions button { flex: 1; padding: 7px 10px; border-radius: 10px; border: 1px solid #d9dce3; background: #fff; font: 600 12px system-ui, sans-serif; color: var(--ink); cursor: pointer; }
+  .pd-actions button { flex: 1; padding: 7px 10px; border-radius: 10px; border: 1px solid #d9dce3; background: #fff; font: 600 12px inherit; color: var(--ink); cursor: pointer; }
   .pd-actions button:hover { border-color: var(--blue); color: var(--blue); }
 
-  /* Minimal loading indicator before runtime finishes booting */
   #boot {
     position: fixed; inset: 0; z-index: 45; display: none; place-items: center;
-    background: var(--paper); color: var(--soft); font: 500 15px system-ui, sans-serif;
+    background: var(--paper); color: var(--soft); font: 500 15px inherit;
   }
   #boot.show { display: grid; }
 </style>
 </head>
 <body>
 <main id="pad"></main>
-<div id="boot">Loading interactive lesson…</div>
+<div id="boot">Opening your lesson…</div>
 
 <button id="partBadge" type="button" aria-expanded="false">Chapters</button>
 <aside id="partDrawer" role="dialog" aria-label="Lesson Chapters">
   <div class="pd-head"><span id="pdTitle">Chapters</span><button id="pdClose" class="pd-close" type="button" aria-label="Close">×</button></div>
   <ul id="pdList" class="pd-list"></ul>
   <div class="pd-actions">
-    <button id="pdImport" type="button">Import .pencil</button>
-    <button id="pdExport" type="button">Save .pencil</button>
+    <button id="pdImport" type="button">Import File</button>
+    <button id="pdExport" type="button">Save Lesson</button>
   </div>
 </aside>
 
 <div id="loader">
   <div class="card">
-    <h1>Pencil Instant Player</h1>
-    <p class="sub">Zero-server 2D &amp; 3D interactive lesson player. Paste a <code>lesson.xml</code>, <code>model.js</code>, or <code>.pencil</code> bundle — or tap below to launch straight from your clipboard.</p>
-    <button id="pastePlay" class="clip-btn" type="button">▶ Paste from Clipboard &amp; Play</button>
-    <textarea id="src" placeholder="Paste <lesson title=&quot;...&quot;>...</lesson> (2D XML), api.steps([...]) (3D model.js), or a .pencil JSON bundle..."></textarea>
-    <div class="row">
-      <button id="run" class="btn primary" type="button">Play Lesson</button>
-      <button id="pickFile" class="btn" type="button">Open File…</button>
-      <button id="copyShare" class="btn" type="button">Copy #v1 Link</button>
-      <span id="meta">100% client-side · Works offline</span>
+    <div class="badge-mark" aria-hidden="true">
+      <svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor"><path d="M8 5.5v13l11-6.5z"/></svg>
     </div>
-    <div id="err" role="alert"></div>
+    <h1>Ready to Watch Your Lesson</h1>
+    <p class="sub">Copy the lesson from your chat and tap Paste &amp; Play to start right away.</p>
+    <div id="notice" class="notice" role="status"></div>
+    <button id="pastePlay" class="clip-btn" type="button">
+      <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="M8 5.5v13l11-6.5z"/></svg>
+      <span>Paste &amp; Play</span>
+    </button>
+    <textarea id="src" placeholder="Or paste your lesson here…"></textarea>
+    <div class="row">
+      <button id="run" class="btn go" type="button">Play</button>
+      <button id="pickFile" class="btn" type="button">Open File</button>
+      <button id="copyShare" class="btn" type="button">Copy Share Link</button>
+    </div>
+    <div id="meta">Runs privately in your browser</div>
   </div>
 </div>
-<input id="fileInput" type="file" accept=".xml,.js,.pencil,.json,.txt" hidden>
+<input id="fileInput" type="file" accept=".xml,.js,.pencil,.json,.html,.txt" hidden>
 
 <script src="./inflate-raw.js"></script>
 <script src="../pencil-browser-runtime-full.min.js" onerror="const s=document.createElement('script');s.src='https://cdn.jsdelivr.net/gh/kushagarwal2910-lang/pencil@main/dist/pencil-browser-runtime-full.min.js';document.head.append(s);"></script>
@@ -125,43 +143,96 @@
 (function () {
   const $ = (id) => document.getElementById(id);
 
-  // Register offline Service Worker cleanly (ignored on file:// or unsupported WebViews).
+  // Persist optional Tier C Cloudflare TTS proxy if passed via ?ttsProxy=https://...
+  try {
+    const qp = new URLSearchParams(location.search);
+    const proxy = qp.get('ttsProxy');
+    if (proxy && /^https?:\/\//i.test(proxy)) window.localStorage?.setItem('pencil-tts-proxy', proxy);
+  } catch { /* ignore */ }
+
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
     navigator.serviceWorker.register('./sw.js').catch(() => {});
   }
 
-  // --- Base64url + Raw Deflate (native DecompressionStream with RFC 1951 JS fallback) ---
+  // --- Bulletproof Pure-JS Base64URL Decoder (ZERO window.atob() exceptions!) ---
+  const B64_LOOKUP = (() => {
+    const t = new Int16Array(128).fill(-1);
+    const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+    for (let i = 0; i < chars.length; i++) t[chars.charCodeAt(i)] = i;
+    return t;
+  })();
+
+  function sanitizeHashText(raw) {
+    let s = String(raw || '');
+    // Safely decode percent-encoding if a mobile app double-encoded the hash.
+    if (/%[0-9A-Fa-f]{2}/.test(s)) {
+      try { s = decodeURIComponent(s); } catch { /* keep raw */ }
+    }
+    // Strip all whitespace and invisible zero-width characters.
+    s = s.replace(/[\s\u200B-\u200F\u202A-\u202E\u2060\uFEFF\u00AD]+/g, '');
+    // Strip trailing Markdown/chat punctuation (NEVER strip valid Base64URL '_' or '-').
+    s = s.replace(/[)\].,;>"'`*?!]+$/g, '');
+    return s;
+  }
+
+  function decodeBase64UrlSafe(input) {
+    let s = sanitizeHashText(input)
+      .replace(/-/g, '+')
+      .replace(/_/g, '/')
+      .replace(/[^A-Za-z0-9+/]/g, '');
+    // Handle single stray truncated character cleanly rather than throwing.
+    if (s.length % 4 === 1) s = s.slice(0, -1);
+    if (!s.length) return null;
+    while (s.length % 4 !== 0) s += '=';
+
+    const pad = s.endsWith('==') ? 2 : s.endsWith('=') ? 1 : 0;
+    const outLen = (s.length * 3) / 4 - pad;
+    const out = new Uint8Array(outLen);
+    let o = 0;
+    for (let i = 0; i < s.length; i += 4) {
+      const c0 = B64_LOOKUP[s.charCodeAt(i)] ?? -1;
+      const c1 = B64_LOOKUP[s.charCodeAt(i + 1)] ?? -1;
+      const c2 = s.charCodeAt(i + 2) === 61 ? 0 : (B64_LOOKUP[s.charCodeAt(i + 2)] ?? -1);
+      const c3 = s.charCodeAt(i + 3) === 61 ? 0 : (B64_LOOKUP[s.charCodeAt(i + 3)] ?? -1);
+      if (c0 < 0 || c1 < 0 || c2 < 0 || c3 < 0) return null;
+      const triple = (c0 << 18) | (c1 << 12) | (c2 << 6) | c3;
+      if (o < outLen) out[o++] = (triple >>> 16) & 255;
+      if (o < outLen) out[o++] = (triple >>> 8) & 255;
+      if (o < outLen) out[o++] = triple & 255;
+    }
+    return out;
+  }
+
   const toB64Url = (bytes) => {
     let bin = '';
     for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
     return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
   };
-  const fromB64Url = (str) => {
-    const clean = String(str || '').replace(/[^A-Za-z0-9\-_]/g, '');
-    const b64 = clean.replace(/-/g, '+').replace(/_/g, '/');
-    const pad = b64 + '='.repeat((4 - (b64.length % 4)) % 4);
-    const bin = atob(pad);
-    const out = new Uint8Array(bin.length);
-    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
-    return out;
-  };
 
   async function decompressRawBytes(bytes) {
+    if (!bytes || !bytes.length) throw new Error('empty');
     if (typeof DecompressionStream === 'function') {
       try {
         const ds = new DecompressionStream('deflate-raw');
         const w = ds.writable.getWriter();
-        w.write(bytes);
-        w.close();
+        const wp = w.write(bytes).catch(() => {});
+        const cp = w.close().catch(() => {});
         const ab = await new Response(ds.readable).arrayBuffer();
+        await Promise.all([wp, cp]);
         return new TextDecoder('utf-8').decode(ab);
       } catch { /* fall through to pure-JS RFC 1951 inflate */ }
     }
     if (typeof globalThis.__PencilInflateRaw === 'function') {
-      const inflated = globalThis.__PencilInflateRaw(bytes);
-      return new TextDecoder('utf-8').decode(inflated);
+      try {
+        const inflated = globalThis.__PencilInflateRaw(bytes);
+        return new TextDecoder('utf-8').decode(inflated);
+      } catch { /* fall through to plain UTF-8 check */ }
     }
-    return new TextDecoder('utf-8').decode(bytes);
+    const plain = new TextDecoder('utf-8', { fatal: false }).decode(bytes);
+    if (/<(lesson|scene|svg|say)\b/i.test(plain) || /api\.steps\s*\(/.test(plain) || plain.trim().startsWith('[')) {
+      return plain;
+    }
+    throw new Error('trimmed');
   }
 
   async function compressRawB64Url(text) {
@@ -169,9 +240,10 @@
     if (typeof CompressionStream === 'function') {
       const cs = new CompressionStream('deflate-raw');
       const w = cs.writable.getWriter();
-      w.write(data);
-      w.close();
+      const wp = w.write(data).catch(() => {});
+      const cp = w.close().catch(() => {});
       const buf = await new Response(cs.readable).arrayBuffer();
+      await Promise.all([wp, cp]);
       return toB64Url(new Uint8Array(buf));
     }
     return toB64Url(data);
@@ -192,11 +264,44 @@
     return { captions, voice };
   }
 
+  /** Smartly extracts a playable 2D/3D lesson even if the user copied a whole chat reply or HTML artifact. */
+  function extractPlayableSource(rawText) {
+    const text = String(rawText || '').trim();
+    if (!text) return '';
+    // 1. HTML artifact containing <script id="pencil-src" type="text/pencil-...">
+    const scriptTag = /<script\b[^>]*type\s*=\s*["']text\/pencil-(?:xml|2d|3d)["'][^>]*>([\s\S]*?)<\/script>/i.exec(text);
+    if (scriptTag) return scriptTag[1].trim();
+    // 2. Embedded <lesson ...>...</lesson> inside surrounding prose/markdown
+    const lessonTag = /<lesson\b[\s\S]*?<\/lesson>/i.exec(text);
+    if (lessonTag) return lessonTag[0].trim();
+    // 3. Embedded <scene>...</scene>
+    const sceneTags = text.match(/<scene\b[\s\S]*?<\/scene>/gi);
+    if (sceneTags && sceneTags.length) return `<lesson title="Lesson">\n${sceneTags.join('\n')}\n</lesson>`;
+    // 4. Fenced JS/3D code block containing api.steps
+    for (const fm of text.matchAll(/```(?:js|javascript|ts)?\s*\n([\s\S]*?)```/gi)) {
+      if (/api\.steps\s*\(/.test(fm[1])) return fm[1].trim();
+    }
+    return text;
+  }
+
+  function showFriendlyRecovery(message) {
+    $('boot').classList.remove('show');
+    $('loader').classList.add('show');
+    const el = $('notice');
+    if (message) {
+      el.textContent = message;
+      el.classList.add('show');
+    } else {
+      el.textContent = '';
+      el.classList.remove('show');
+    }
+  }
+
   // --- IndexedDB Multi-Chapter Persistence (Unlimited Chained Lessons) ---
   const DB_NAME = 'pencil-chapters-v1';
   const STORE = 'parts';
   function openDb() {
-    return new Promise((resolve, reject) => {
+    return new Promise((resolve) => {
       if (typeof indexedDB === 'undefined') { resolve(null); return; }
       const req = indexedDB.open(DB_NAME, 1);
       req.onupgradeneeded = () => {
@@ -236,11 +341,11 @@
     });
   }
 
-  async function waitForRuntime(ms = 10000) {
+  async function waitForRuntime(ms = 12000) {
     for (const end = Date.now() + ms; Date.now() < end; await new Promise((r) => setTimeout(r, 50))) {
       if (window.PencilRuntime) return window.PencilRuntime;
     }
-    throw new Error('Pencil browser runtime could not load.');
+    throw new Error('Could not load the lesson player. Check your internet connection and reload.');
   }
 
   function extractTitle(mode, source, fallback = '') {
@@ -254,7 +359,7 @@
     return fallback;
   }
 
-  let activeChained = null; // { lessonId, total, partsMap, mountedLessons }
+  let activeChained = null;
   let activePad = null;
 
   function renderPartDrawer(mounted, activeIndex) {
@@ -296,7 +401,7 @@
       } else {
         btn.className = 'pd-item missing';
         btn.disabled = true;
-        btn.textContent = `○ Ch ${i} — open Chapter ${i} link in chat`;
+        btn.textContent = `○ Ch ${i} — tap Chapter ${i} in your chat`;
       }
       li.append(btn);
       ul.append(li);
@@ -323,7 +428,7 @@
   async function mountPayload(payload, { captions = 'on', voice = true, seekLessonPos = 0 } = {}) {
     $('boot').classList.add('show');
     $('loader').classList.remove('show');
-    $('err').textContent = '';
+    $('notice').classList.remove('show');
     try {
       activePad?.remove?.();
       activePad = null;
@@ -342,23 +447,23 @@
       }
       $('boot').classList.remove('show');
       return mounted;
-    } catch (err) {
-      $('boot').classList.remove('show');
-      $('loader').classList.add('show');
-      $('err').textContent = String(err?.message || err);
-      throw err;
+    } catch {
+      showFriendlyRecovery('We could not read that lesson. Copy the full lesson from your chat and tap Paste & Play.');
+      return null;
     }
   }
 
   async function parseAndLaunchRawText(rawText) {
-    const clean = String(rawText || '').trim();
-    if (!clean) { $('err').textContent = 'Paste a lesson.xml, model.js, or .pencil bundle first.'; return; }
+    const clean = extractPlayableSource(rawText);
+    if (!clean) {
+      showFriendlyRecovery('Copy your lesson from your chat first, then tap Paste & Play.');
+      return;
+    }
     activeChained = null;
     document.body.classList.remove('has-part-badge');
     $('partBadge').classList.remove('show');
     $('partDrawer').classList.remove('open');
 
-    // Support .pencil / JSON bundle imports cleanly.
     if (clean.startsWith('{') || clean.startsWith('[')) {
       try {
         const parsed = JSON.parse(clean);
@@ -367,7 +472,6 @@
           return;
         }
         if (parsed && Array.isArray(parsed.items)) {
-          // If importing a bundle into an active chained lesson, also persist all chapters into IndexedDB!
           if (parsed.lessonId) {
             const total = parsed.items.length;
             const partsMap = new Map();
@@ -379,51 +483,82 @@
             }
             activeChained = { lessonId: parsed.lessonId, total, partsMap };
             const mounted = await mountPayload(parsed.items, { captions: parsed.captions || 'on', voice: parsed.voice !== 'off' });
-            renderPartDrawer(mounted, 1);
+            if (mounted) renderPartDrawer(mounted, 1);
             return;
           }
           await mountPayload(parsed.items, { captions: parsed.captions || 'on', voice: parsed.voice !== 'off' });
           return;
         }
-      } catch { /* treat as plain XML/JS source */ }
+      } catch { /* treat as plain XML/JS lesson */ }
     }
 
     await mountPayload(clean, { captions: 'on', voice: true });
   }
 
   async function handleHash() {
-    const hash = location.hash || '';
-    if (!hash || hash === '#' || hash === '#paste') {
+    const qp = new URLSearchParams(location.search);
+    const rawHash = location.hash || '';
+    const trimmedHash = sanitizeHashText(rawHash);
+
+    if (qp.get('paste') === '1' || !trimmedHash || trimmedHash === '#' || trimmedHash === '#paste') {
       activeChained = null;
+      document.body.classList.remove('has-part-badge');
       $('partBadge').classList.remove('show');
       $('partDrawer').classList.remove('open');
-      $('boot').classList.remove('show');
-      $('loader').classList.add('show');
+      showFriendlyRecovery('');
+      return;
+    }
+
+    // Direct raw <lesson> or api.steps pasted into hash
+    if (/<(lesson|scene|svg)\b/i.test(rawHash) || /api\.steps\s*\(/.test(rawHash)) {
+      let decoded = rawHash.slice(1);
+      try { decoded = decodeURIComponent(decoded); } catch { /* keep */ }
+      await parseAndLaunchRawText(decoded);
       return;
     }
 
     // Legacy #z=... compatibility
-    if (hash.startsWith('#z=')) {
+    if (trimmedHash.startsWith('#z=')) {
       $('boot').classList.add('show');
       try {
-        const text = await decompressRawBytes(fromB64Url(hash.slice(3)));
+        const bytes = decodeBase64UrlSafe(trimmedHash.slice(3));
+        if (!bytes) throw new Error('trimmed');
+        const text = await decompressRawBytes(bytes);
         $('src').value = text;
         await parseAndLaunchRawText(text);
-      } catch (e) {
-        $('boot').classList.remove('show');
-        $('loader').classList.add('show');
-        $('err').textContent = 'Could not decode #z= link: ' + (e?.message || e);
+      } catch {
+        showFriendlyRecovery('Looks like your chat app trimmed this link. Copy the lesson from your chat and tap Paste & Play.');
       }
       return;
     }
 
-    if (!hash.startsWith('#v1.')) {
-      $('loader').classList.add('show');
+    // Uncompressed #v2.<mode>.<lang>.<opts>.<uriEncodedSource>
+    if (trimmedHash.startsWith('#v2.')) {
+      $('boot').classList.add('show');
+      try {
+        const segs = rawHash.slice(4).split('.');
+        if (segs.length < 4) throw new Error('trimmed');
+        const mode = segs[0];
+        const lang = segs[1] || 'en';
+        const { captions, voice } = parseOpts(segs[2]);
+        const source = decodeURIComponent(segs.slice(3).join('.'));
+        activeChained = null;
+        document.body.classList.remove('has-part-badge');
+        if (mode === 'bundle') await mountPayload(JSON.parse(source), { captions, voice });
+        else await mountPayload({ kind: mode, title: extractTitle(mode, source, ''), language: lang, source }, { captions, voice });
+      } catch {
+        showFriendlyRecovery('Looks like your chat app trimmed this link. Copy the lesson from your chat and tap Paste & Play.');
+      }
+      return;
+    }
+
+    if (!trimmedHash.startsWith('#v1.')) {
+      showFriendlyRecovery('Looks like your chat app trimmed this link. Copy the lesson from your chat and tap Paste & Play.');
       return;
     }
 
     $('boot').classList.add('show');
-    const parts = hash.slice(4).split('.');
+    const parts = trimmedHash.slice(4).split('.');
 
     try {
       // Unlimited Multi-Chapter Chained Mode:
@@ -435,8 +570,9 @@
         const mode = parts[4];
         const lang = parts[5] || 'en';
         const { captions, voice } = parseOpts(parts[6]);
-        const b64 = parts.slice(7).join('.');
-        const source = await decompressRawBytes(fromB64Url(b64));
+        const bytes = decodeBase64UrlSafe(parts.slice(7).join('.'));
+        if (!bytes) throw new Error('trimmed');
+        const source = await decompressRawBytes(bytes);
         const title = extractTitle(mode, source, `Chapter ${index}`);
 
         const record = { lessonId, index, total, mode, language: lang, title, source, updatedAt: Date.now() };
@@ -454,7 +590,7 @@
         activeChained = { lessonId, total, partsMap };
         const seekPos = sortedKeys.indexOf(index);
         const mounted = await mountPayload(payload, { captions, voice, seekLessonPos: Math.max(0, seekPos) });
-        renderPartDrawer(mounted, index);
+        if (mounted) renderPartDrawer(mounted, index);
         return;
       }
 
@@ -464,9 +600,11 @@
         const mode = parts[0];
         const lang = parts[1] || 'en';
         const { captions, voice } = parseOpts(parts[2]);
-        const b64 = parts.slice(3).join('.');
-        const text = await decompressRawBytes(fromB64Url(b64));
+        const bytes = decodeBase64UrlSafe(parts.slice(3).join('.'));
+        if (!bytes) throw new Error('trimmed');
+        const text = await decompressRawBytes(bytes);
         activeChained = null;
+        document.body.classList.remove('has-part-badge');
         $('partBadge').classList.remove('show');
         $('partDrawer').classList.remove('open');
 
@@ -480,11 +618,9 @@
         return;
       }
 
-      throw new Error('Malformed #v1 Pencil link.');
-    } catch (e) {
-      $('boot').classList.remove('show');
-      $('loader').classList.add('show');
-      $('err').textContent = 'Could not decode link: ' + (e?.message || e);
+      throw new Error('trimmed');
+    } catch {
+      showFriendlyRecovery('Looks like your chat app trimmed this link. Copy the lesson from your chat and tap Paste & Play.');
     }
   }
 
@@ -512,22 +648,25 @@
   $('pastePlay').onclick = async () => {
     try {
       const clip = await navigator.clipboard.readText();
-      if (!clip || !clip.trim()) { $('err').textContent = 'Clipboard is empty — paste your lesson.xml or model.js below.'; return; }
+      if (!clip || !clip.trim()) {
+        showFriendlyRecovery('Your clipboard looks empty. Copy the lesson from your chat and tap Paste & Play again.');
+        return;
+      }
       $('src').value = clip;
       await parseAndLaunchRawText(clip);
     } catch {
-      $('err').textContent = 'Tap inside the text box and paste manually, then tap Play Lesson.';
+      showFriendlyRecovery('Tap inside the box below, paste your lesson, and tap Play.');
       $('src').focus();
     }
   };
   $('copyShare').onclick = async () => {
-    const raw = $('src').value.trim();
-    if (!raw) { $('err').textContent = 'Paste a lesson.xml or model.js first.'; return; }
+    const raw = extractPlayableSource($('src').value);
+    if (!raw) { showFriendlyRecovery('Paste a lesson first before copying a share link.'); return; }
     const mode = /<(scene|svg|say)\b/i.test(raw) ? '2d' : '3d';
     const b64 = await compressRawB64Url(raw);
     const url = `${location.origin}${location.pathname}#v1.${mode}.en.cc1v1.${b64}`;
-    try { await navigator.clipboard.writeText(url); $('meta').textContent = `Copied #v1 link (${url.length} chars)`; $('err').textContent = ''; }
-    catch { prompt('Copy #v1 link:', url); }
+    try { await navigator.clipboard.writeText(url); $('meta').textContent = 'Share link copied!'; $('notice').classList.remove('show'); }
+    catch { prompt('Copy share link:', url); }
   };
 
   $('loader').addEventListener('dragover', (e) => e.preventDefault());
@@ -537,7 +676,7 @@
     if (f) { const t = await f.text(); $('src').value = t; parseAndLaunchRawText(t); }
   });
 
-  window.__PencilPlayDebug = { decompressRawBytes, fromB64Url, loadLessonParts };
+  window.__PencilPlayDebug = { decompressRawBytes, decodeBase64UrlSafe, sanitizeHashText, extractPlayableSource, loadLessonParts };
   addEventListener('hashchange', handleHash);
   handleHash();
 })();

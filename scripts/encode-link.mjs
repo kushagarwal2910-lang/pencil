@@ -7,15 +7,21 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, dirname, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { deflateRawSync } from 'node:zlib';
+import { deflateRawSync, inflateRawSync } from 'node:zlib';
 import { extractDefinedParts, unwrapModel3d, verifyLessonSource } from './static-qa.mjs';
 
 export const DEFAULT_BASE_URL = 'https://kushagarwal2910-lang.github.io/pencil/play/';
-export const DEFAULT_MAX_COMPRESSED_BYTES = 8000;
+// Strictly under 4,500 chars total URL so mobile chat Markdown parsers never clip links.
+export const DEFAULT_MAX_COMPRESSED_BYTES = 3250;
 
 export function deflateRawB64Url(text) {
-  const buf = deflateRawSync(Buffer.from(String(text || ''), 'utf8'), { level: 9 });
+  const raw = Buffer.from(String(text || ''), 'utf8');
+  const buf = deflateRawSync(raw, { level: 9 });
   const b64 = buf.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  const norm = b64.replace(/-/g, '+').replace(/_/g, '/');
+  const padded = norm + '='.repeat((4 - (norm.length % 4)) % 4);
+  const check = inflateRawSync(Buffer.from(padded, 'base64'));
+  if (!check.equals(raw)) throw new Error('Roundtrip deflate/base64url verification failed');
   return { b64, bytes: buf.length };
 }
 
