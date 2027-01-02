@@ -37,14 +37,28 @@ VALID_3D_API = {
 
 
 def unwrap_model_3d(raw: str) -> tuple[str, bool]:
-    """Unwrap `function build(api) { ... }` or `const build = (api) => { ... }` even with leading comments."""
-    code = str(raw or "").strip()
-    code = re.sub(r'^```\w*\s*\n?', '', code)
-    code = re.sub(r'\n?```\s*$', '', code)
+    """Forgiving 3D pre-sanitizer: strips fences, normalizes smart quotes, unwraps build(api) / (api) => / IIFE."""
+    code = (
+        str(raw or "")
+        .replace("\u00a0", " ")
+        .strip()
+    )
+    code = re.sub(r"[\u200b-\u200f\u2060\ufeff]", "", code)
+    fenced = re.findall(r"```(?:js|javascript|ts|3d)?\s*\r?\n([\s\S]*?)```", code, re.I)
+    api_block = next((b for b in fenced if re.search(r"\bapi\.(?:steps|box|cylinder|sphere|cone|lathe|pipe|tube|group|callout)\s*\(", b)), None)
+    if api_block:
+        code = api_block.strip()
+    else:
+        code = re.sub(r"^```\w*\s*\r?\n?", "", code)
+        code = re.sub(r"\r?\n?```\s*$", "", code).strip()
+    code = re.sub(r"[\u201c\u201d]", '"', code)
+    code = re.sub(r"(?<![A-Za-z0-9])\u2018|\u2018(?![A-Za-z0-9])", "'", code)
+    code = re.sub(r"(?<![A-Za-z0-9])\u2019|\u2019(?![A-Za-z0-9])", "'", code)
     m = re.match(
-        r'^((?:\s*(?://[^\n]*\n?|/\*[\s\S]*?\*/\s*))*)\s*'
-        r'(?:export\s+(?:default\s+)?)?'
-        r'(?:function\s+build\s*\(\s*api\s*\)\s*\{|(?:const|let|var)\s+build\s*=\s*\(\s*api\s*\)\s*=>\s*\{)',
+        r"^((?:\s*(?://[^\n]*\n?|/\*[\s\S]*?\*/\s*))*)\s*"
+        r"(?:export\s+(?:default\s+)?)?(?:\(\s*)?"
+        r"(?:function(?:\s+[a-zA-Z_$][\w$]*)?\s*\(\s*api\s*\)\s*\{|"
+        r"(?:(?:const|let|var)\s+[a-zA-Z_$][\w$]*\s*=\s*)?\(?\s*api\s*\)?\s*=>\s*\{)",
         code,
     )
     if not m:
@@ -93,10 +107,8 @@ def unwrap_model_3d(raw: str) -> tuple[str, bool]:
         return code, False
     prefix = m.group(1) or ""
     body = code[open_idx + 1:end_idx]
-    suffix = code[end_idx + 1:].lstrip()
-    if suffix.startswith(";"):
-        suffix = suffix[1:]
-    return (prefix + "\n" + body + ("\n" + suffix if suffix.strip() else "")).strip(), True
+    suffix = re.sub(r"^\)?\s*(?:\(\s*api\s*\))?\s*;?", "", code[end_idx + 1:].lstrip()).strip()
+    return (prefix + "\n" + body + ("\n" + suffix if suffix else "")).strip(), True
 
 
 def parse_attrs(tag: str) -> dict:

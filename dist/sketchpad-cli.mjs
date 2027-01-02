@@ -288,8 +288,13 @@ __export(static_qa_exports, {
 import { readFileSync } from "node:fs";
 import { pathToFileURL as pathToFileURL2 } from "node:url";
 function unwrapModel3d(raw) {
-  let code = String(raw || "").trim().replace(/^```\w*\s*\n?/, "").replace(/\n?```\s*$/, "");
-  const m = /^((?:\s*(?:\/\/[^\n]*\n?|\/\*[\s\S]*?\*\/\s*))*)\s*(?:export\s+(?:default\s+)?)?(?:function\s+build\s*\(\s*api\s*\)\s*\{|(?:const|let|var)\s+build\s*=\s*\(\s*api\s*\)\s*=>\s*\{)/.exec(code);
+  let code = String(raw || "").replace(/[\u200B-\u200F\u2060\uFEFF]/g, "").replace(/\u00A0/g, " ").trim();
+  const fenced = [...code.matchAll(/```(?:js|javascript|ts|3d)?\s*\r?\n([\s\S]*?)```/gi)];
+  const apiBlock = fenced.find((m2) => /\bapi\.(?:steps|box|cylinder|sphere|cone|lathe|pipe|tube|group|callout)\s*\(/.test(m2[1]));
+  if (apiBlock) code = apiBlock[1].trim();
+  else code = code.replace(/^```\w*\s*\r?\n?/, "").replace(/\r?\n?```\s*$/, "").trim();
+  code = code.replace(/[\u201C\u201D]/g, '"').replace(/(?<![A-Za-z0-9])\u2018|\u2018(?![A-Za-z0-9])/g, "'").replace(/(?<![A-Za-z0-9])\u2019|\u2019(?![A-Za-z0-9])/g, "'");
+  const m = /^((?:\s*(?:\/\/[^\n]*\n?|\/\*[\s\S]*?\*\/\s*))*)\s*(?:export\s+(?:default\s+)?)?(?:\(\s*)?(?:function(?:\s+[a-zA-Z_$][\w$]*)?\s*\(\s*api\s*\)\s*\{|(?:(?:const|let|var)\s+[a-zA-Z_$][\w$]*\s*=\s*)?\(?\s*api\s*\)?\s*=>\s*\{)/.exec(code);
   if (!m) return { code, wasWrapped: false };
   const openIdx = m[0].length - 1;
   let depth = 0, inStr = null, inLine = false, inBlock = false, endIdx = -1;
@@ -326,10 +331,9 @@ function unwrapModel3d(raw) {
   if (endIdx < 0) return { code, wasWrapped: false };
   const prefix = m[1] || "";
   const body = code.slice(openIdx + 1, endIdx);
-  let suffix = code.slice(endIdx + 1).trimStart();
-  if (suffix.startsWith(";")) suffix = suffix.slice(1);
+  const suffix = code.slice(endIdx + 1).trimStart().replace(/^\)?\s*(?:\(\s*api\s*\))?\s*;?/, "").trim();
   return { code: `${prefix}
-${body}${suffix.trim() ? `
+${body}${suffix ? `
 ${suffix}` : ""}`.trim(), wasWrapped: true };
 }
 function checkJsBalance(code) {
@@ -4393,7 +4397,7 @@ function lessonPage(lesson, pageOptions = {}) {
   const title = (all[0]?.title ?? "").replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]);
   const optsJson = JSON.stringify({ captions: pageOptions.captions, offlineTts: pageOptions.offlineTts ?? "none" }).replace(/</g, "\\u003c");
   return `<!doctype html>
-<html lang="${(all[0]?.language ?? "en").replace(/[^\w-]/g, "") || "en"}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title || "Lesson"}</title>
+<html lang="${(all[0]?.language ?? "en").replace(/[^\w-]/g, "") || "en"}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="data:,"><title>${title || "Lesson"}</title>
 <style>${baseCss}
 ${extraCss}
 html,body{margin:0;height:100%}#pad{height:100vh;height:100dvh}</style></head>

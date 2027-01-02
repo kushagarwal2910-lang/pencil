@@ -26,7 +26,7 @@ export function lessonPage(lesson: Lesson | Lesson[], pageOptions: PageOptions =
   const title = (all[0]?.title ?? '').replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]!);
   const optsJson = JSON.stringify({ captions: pageOptions.captions, offlineTts: pageOptions.offlineTts ?? 'none' }).replace(/</g, '\\u003c');
   return `<!doctype html>
-<html lang="${(all[0]?.language ?? 'en').replace(/[^\w-]/g, '') || 'en'}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title || 'Lesson'}</title>
+<html lang="${(all[0]?.language ?? 'en').replace(/[^\w-]/g, '') || 'en'}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="data:,"><title>${title || 'Lesson'}</title>
 <style>${baseCss}
 ${extraCss}
 html,body{margin:0;height:100%}#pad{height:100vh;height:100dvh}</style></head>

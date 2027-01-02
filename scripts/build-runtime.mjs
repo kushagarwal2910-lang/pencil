@@ -72,6 +72,7 @@ const THREE_CDNS = [
   'https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js',
   'https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js',
   'https://unpkg.com/three@0.128.0/build/three.min.js',
+  'https://cdn.jsdelivr.net/gh/kushagarwal2910-lang/pencil@main/kits/3d/runtime/three.r128.min.js',
 ];
 
 function ensureStyles() {
@@ -124,10 +125,11 @@ function loadThreeJs() {
         const res = await fetch(url);
         if (res.ok) {
           const txt = await res.text();
-          if (txt.length > 100000) return txt;
+          if (txt.length > 100000 && /WebGLRenderer/.test(txt)) return txt;
         }
       } catch { /* try next CDN */ }
     }
+    threePromise = null;
     throw new Error('Could not load Three.js r128 from CDNs. Use pencil-browser-runtime-full.min.js for offline 3D.');
   })();
   return threePromise;
@@ -136,12 +138,24 @@ function loadThreeJs() {
 const safeScript = (s) => String(s).replace(/<\\/script/gi, '<\\\\/script');
 
 /**
- * Unwrap function build(api) { ... } or const build = (api) => { ... } even when
- * leading // or /* comments precede it or trailing comments follow it.
+ * Forgiving 3D pre-sanitizer: strips fences (even inside chat prose), normalizes smart quotes
+ * without breaking contractions, and unwraps function build(api) / (api) => / IIFE wrappers.
  */
 function unwrapModel3d(raw) {
-  let code = String(raw || '').trim().replace(/^\\\`\\\`\\\`\\w*\\s*\\n?/, '').replace(/\\n?\\\`\\\`\\\`\\s*$/, '');
-  const m = /^((?:\\s*(?:\\/\\/[^\\n]*\\n?|\\/\\*[\\s\\S]*?\\*\\/\\s*))*)\\s*(?:export\\s+(?:default\\s+)?)?(?:function\\s+build\\s*\\(\\s*api\\s*\\)\\s*\\{|(?:const|let|var)\\s+build\\s*=\\s*\\(\\s*api\\s*\\)\\s*=>\\s*\\{)/.exec(code);
+  let code = String(raw || '')
+    .replace(/<\\\\\\/script/gi, '</script')
+    .replace(/[\\u200B-\\u200F\\u2060\\uFEFF]/g, '')
+    .replace(/\\u00A0/g, ' ')
+    .trim();
+  const fenced = [...code.matchAll(/\\\`\\\`\\\`(?:js|javascript|ts|3d)?\\s*\\r?\\n([\\s\\S]*?)\\\`\\\`\\\`/gi)];
+  const apiBlock = fenced.find((m) => /\\bapi\\.(?:steps|box|cylinder|sphere|cone|lathe|pipe|tube|group|callout)\\s*\\(/.test(m[1]));
+  if (apiBlock) code = apiBlock[1].trim();
+  else code = code.replace(/^\\\`\\\`\\\`\\w*\\s*\\r?\\n?/, '').replace(/\\r?\\n?\\\`\\\`\\\`\\s*$/, '').trim();
+  code = code
+    .replace(/[\\u201C\\u201D]/g, '"')
+    .replace(/(?<![A-Za-z0-9])\\u2018|\\u2018(?![A-Za-z0-9])/g, "'")
+    .replace(/(?<![A-Za-z0-9])\\u2019|\\u2019(?![A-Za-z0-9])/g, "'");
+  const m = /^((?:\\s*(?:\\/\\/[^\\n]*\\n?|\\/\\*[\\s\\S]*?\\*\\/\\s*))*)\\s*(?:export\\s+(?:default\\s+)?)?(?:\\(\\s*)?(?:function(?:\\s+[a-zA-Z_$][\\w$]*)?\\s*\\(\\s*api\\s*\\)\\s*\\{|(?:(?:const|let|var)\\s+[a-zA-Z_$][\\w$]*\\s*=\\s*)?\\(?\\s*api\\s*\\)?\\s*=>\\s*\\{)/.exec(code);
   if (!m) return code;
   const openIdx = m[0].length - 1;
   let depth = 0, inStr = null, inLine = false, inBlock = false, endIdx = -1;
@@ -162,8 +176,17 @@ function unwrapModel3d(raw) {
   const prefix = m[1] || '';
   const body = code.slice(openIdx + 1, endIdx);
   let suffix = code.slice(endIdx + 1).trimStart();
-  if (suffix.startsWith(';')) suffix = suffix.slice(1);
-  return (prefix + '\\n' + body + (suffix.trim() ? '\\n' + suffix : '')).trim();
+  suffix = suffix.replace(/^\\)?\\s*(?:\\(\\s*api\\s*\\))?\\s*;?/, '').trim();
+  return (prefix + '\\n' + body + (suffix ? '\\n' + suffix : '')).trim();
+}
+
+function extract3dSays(code) {
+  const out = [];
+  for (const m of String(code || '').matchAll(/\\bsay\\s*:\\s*(['"\`])((?:\\\\[\\s\\S]|(?!\\1)[\\s\\S])*)\\1/g)) {
+    const s = m[2].replace(/\\\\(['"\`\\\\])/g, '$1').replace(/\\\\n/g, ' ').replace(/\\s+/g, ' ').trim();
+    if (s) out.push(s);
+  }
+  return out;
 }
 
 async function buildModelPageInBrowser(written) {
@@ -215,9 +238,10 @@ async function compilePayload(payload, sharedDrawn = []) {
     if (!lesson.parts.length) throw new Error('No drawable <scene> found in 2D XML payload.');
     return [lesson];
   }
-  const page = await buildModelPageInBrowser(src);
-  const commentTitle = /^\\/\\/\\s*TITLE:\\s*(.+)$/m.exec(src)?.[1]?.trim() || '';
-  const says = [...src.matchAll(/\\bsay\\s*:\\s*(['"\`])([\\s\\S]*?)\\1/g)].map((m) => m[2].trim()).filter(Boolean);
+  const sanitized3d = unwrapModel3d(src);
+  const page = await buildModelPageInBrowser(sanitized3d);
+  const commentTitle = /^\\/\\/\\s*TITLE:\\s*(.+)$/m.exec(sanitized3d)?.[1]?.trim() || '';
+  const says = extract3dSays(sanitized3d);
   return [{ title: title || commentTitle || '3D Model', language: lang, parts: [{ kind: 'model', page, say: says.length ? says : ['Interactive 3D model.'], doubts: [], picture: '' }] }];
 }
 
@@ -304,7 +328,7 @@ async function mountFromElement(hostOrSel, srcOrSel, options = {}) {
   return mount(host, payload, { ...options, captions });
 }
 
-window.PencilRuntime = { version: '2.3.0', mount, mountFromElement, compilePayload, parseXmlLesson, buildModelPageInBrowser, exportMp4: exportLessonToMp4, exportAudio: exportLessonAudio, ensureVoiceAudio, synthesizeSentenceAudio, getConfiguredTtsProxy };
+window.PencilRuntime = { version: '2.5.0', mount, mountFromElement, compilePayload, parseXmlLesson, buildModelPageInBrowser, unwrapModel3d, exportMp4: exportLessonToMp4, exportAudio: exportLessonAudio, ensureVoiceAudio, synthesizeSentenceAudio, getConfiguredTtsProxy };
 `;
 
   // Prepend mediabunny vendor global cleanly via banner so export-mp4.js finds it.
@@ -434,8 +458,20 @@ function compileSingle(src, fallbackTitle, fallbackLang) {
 const safeScript = (s) => String(s).replace(/<\\/script/gi, '<\\\\/script');
 
 function unwrapModel3d(raw) {
-  let code = String(raw || '').replace(/<\\\\\\/script/gi, '</script').trim().replace(/^\\\`\\\`\\\`\\w*\\s*\\n?/, '').replace(/\\n?\\\`\\\`\\\`\\s*$/, '');
-  const m = /^((?:\\s*(?:\\/\\/[^\\n]*\\n?|\\/\\*[\\s\\S]*?\\*\\/\\s*))*)\\s*(?:export\\s+(?:default\\s+)?)?(?:function\\s+build\\s*\\(\\s*api\\s*\\)\\s*\\{|(?:const|let|var)\\s+build\\s*=\\s*\\(\\s*api\\s*\\)\\s*=>\\s*\\{)/.exec(code);
+  let code = String(raw || '')
+    .replace(/<\\\\\\/script/gi, '</script')
+    .replace(/[\\u200B-\\u200F\\u2060\\uFEFF]/g, '')
+    .replace(/\\u00A0/g, ' ')
+    .trim();
+  const fenced = [...code.matchAll(/\\\`\\\`\\\`(?:js|javascript|ts|3d)?\\s*\\r?\\n([\\s\\S]*?)\\\`\\\`\\\`/gi)];
+  const apiBlock = fenced.find((m) => /\\bapi\\.(?:steps|box|cylinder|sphere|cone|lathe|pipe|tube|group|callout)\\s*\\(/.test(m[1]));
+  if (apiBlock) code = apiBlock[1].trim();
+  else code = code.replace(/^\\\`\\\`\\\`\\w*\\s*\\r?\\n?/, '').replace(/\\r?\\n?\\\`\\\`\\\`\\s*$/, '').trim();
+  code = code
+    .replace(/[\\u201C\\u201D]/g, '"')
+    .replace(/(?<![A-Za-z0-9])\\u2018|\\u2018(?![A-Za-z0-9])/g, "'")
+    .replace(/(?<![A-Za-z0-9])\\u2019|\\u2019(?![A-Za-z0-9])/g, "'");
+  const m = /^((?:\\s*(?:\\/\\/[^\\n]*\\n?|\\/\\*[\\s\\S]*?\\*\\/\\s*))*)\\s*(?:export\\s+(?:default\\s+)?)?(?:\\(\\s*)?(?:function(?:\\s+[a-zA-Z_$][\\w$]*)?\\s*\\(\\s*api\\s*\\)\\s*\\{|(?:(?:const|let|var)\\s+[a-zA-Z_$][\\w$]*\\s*=\\s*)?\\(?\\s*api\\s*\\)?\\s*=>\\s*\\{)/.exec(code);
   if (!m) return code;
   const openIdx = m[0].length - 1;
   let depth = 0, inStr = null, inLine = false, inBlock = false, endIdx = -1;
@@ -456,8 +492,17 @@ function unwrapModel3d(raw) {
   const prefix = m[1] || '';
   const body = code.slice(openIdx + 1, endIdx);
   let suffix = code.slice(endIdx + 1).trimStart();
-  if (suffix.startsWith(';')) suffix = suffix.slice(1);
-  return (prefix + '\\n' + body + (suffix.trim() ? '\\n' + suffix : '')).trim();
+  suffix = suffix.replace(/^\\)?\\s*(?:\\(\\s*api\\s*\\))?\\s*;?/, '').trim();
+  return (prefix + '\\n' + body + (suffix ? '\\n' + suffix : '')).trim();
+}
+
+function extract3dSays(code) {
+  const out = [];
+  for (const m of String(code || '').matchAll(/\\bsay\\s*:\\s*(['"\`])((?:\\\\[\\s\\S]|(?!\\1)[\\s\\S])*)\\1/g)) {
+    const s = m[2].replace(/\\\\(['"\`\\\\])/g, '$1').replace(/\\\\n/g, ' ').replace(/\\s+/g, ' ').trim();
+    if (s) out.push(s);
+  }
+  return out;
 }
 
 function compileSingle(src, fallbackTitle, fallbackLang) {
@@ -472,7 +517,7 @@ function compileSingle(src, fallbackTitle, fallbackLang) {
     .replace('/*START*/0', () => '0')
     .replace('/*SCENE*/', () => safeScript(code));
   const commentTitle = /^\\/\\/\\s*TITLE:\\s*(.+)$/m.exec(unwrapped)?.[1]?.trim() || '';
-  const says = [...unwrapped.matchAll(/\\bsay\\s*:\\s*(['"\`])([\\s\\S]*?)\\1/g)].map((m) => m[2].trim()).filter(Boolean);
+  const says = extract3dSays(unwrapped);
   return {
     title: fallbackTitle || commentTitle || '3D Model',
     language: fallbackLang || 'en',
@@ -709,7 +754,7 @@ async function mountFromElement(hostOrSel, srcOrSel, options = {}) {
   return mount(host, { title, language, source: srcEl.textContent || '' }, { ...options, captions, shareUrl });
 }
 
-window.PencilClaudeRuntime = { version: '2.4.0', mode: ${JSON.stringify(mode)}, mount, mountFromElement };
+window.PencilClaudeRuntime = { version: '2.5.0', mode: ${JSON.stringify(mode)}, mount, mountFromElement };
 window.PencilRuntime = window.PencilClaudeRuntime;
 `;
 

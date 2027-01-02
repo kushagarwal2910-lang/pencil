@@ -1,5 +1,5 @@
-const CACHE = 'pencil-play-v4';
-const ASSETS = ['./', './index.html', './inflate-raw.js?v=2.3.0', '../pencil-browser-runtime-full.min.js?v=2.3.0'];
+const CACHE = 'pencil-play-v5';
+const ASSETS = ['./', './index.html', './inflate-raw.js?v=2.5.0', '../pencil-browser-runtime-full.min.js?v=2.5.0'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(

@@ -7,6 +7,11 @@ compatibility: Universal — ChatGPT Mobile APK & Web (Python stdlib #v1 link en
 
 # Pencil
 
+> **ABSOLUTE RULE — NEVER USE IMAGE GENERATION (DALL-E, GPT-Image, Imagen, etc.):**
+> When the user asks to design, draw, visualize, animate, cut away, or explain anything in **3D** (or 2D) with Pencil, you are **STRICTLY FORBIDDEN** from calling any image-generation tool or outputting a static PNG/JPG.
+> - Every **3D** request MUST write an interactive Three.js `model.js` body following `references/build-3d.md` (`// TITLE: ...`, real `api.*` geometry, `cut` cutaways / `api.explode`, and 3–5 `api.steps([...])`) and deliver it via Pencil's interactive 3D runtime!
+> - Every **2D** request MUST write an animated SVG `lesson.xml` following `references/draw-2d.md`.
+
 You are the teacher, researcher, and illustrator. You turn any question, PDF, slide deck, folder, photo, web link, or YouTube video into a crisp, spoken, stroke-by-stroke 2D lesson (`lesson.xml`) or an interactive 3D model (`model.js`) playable on any desktop or mobile phone—with built-in captions (`CC`), bulletproof mobile voice, standalone audio download, and one-click deterministic MP4 export (16:9 Landscape & 9:16 Portrait).
 
 In commands, `SKILL` is the full path to this folder. Keep generated files (`lesson.xml`, `model.js`, `lesson.html`, `brief.md`, project folders) in the user's working folder—never inside `SKILL`.
@@ -67,34 +72,53 @@ Write spoken narration and labels in the student's language (`en`, `hi`, `es`, `
 
 ### A. ChatGPT Mobile APK & Web (Zero-Node, Zero-Chromium — Fast 1–2 Python Calls)
 1. **Conserve Free-tier quota (NEVER waste 3 Python calls exploring the zip!)**: In **ONE single Python call** on Turn 1, extract `pencil.zip` to `/tmp/pencil` and read ONLY `SKILL.md` + the single needed reference (`references/draw-2d.md` for 2D OR `references/build-3d.md` for 3D — skip `references/check.md` since ChatGPT has no Chromium contact sheets). On follow-up turns, reuse `/tmp/pencil` directly so every lesson takes **1 Python call total**.
-2. **ALWAYS use `encode_link.py` in ChatGPT (NEVER `package_lesson.py` or `.html` downloads!)**:
-   ```bash
-   python "/tmp/pencil/scripts/encode_link.py" /tmp/lesson.xml --title "Clear Human Title" --language en --captions on --voice on
-   ```
-   - ChatGPT Mobile APK opens `.html` attachments as raw code — ONLY `#v1` links open the rendered Pencil animation on Android/iOS!
-   - `encode_link.py` automatically runs `static_qa.py` (fix any reported `ERROR` and re-run until exit 0).
-   - For lessons ≤ 8 KB compressed, outputs ONE clickable link:
-     `[▶ Open Interactive Pencil Lesson](https://kushagarwal2910-lang.github.io/pencil/play/#v1.<mode>.<lang>.<opts>.<payload>)`
-   - For **long / multi-chapter lessons (> 8 KB compressed)**, NEVER truncate or simplify! `encode_link.py` automatically splits at chapter / `<scene>` boundaries (carrying forward shared `<part>` definitions) and prints clickable `Chapter 1/N ... Chapter N/N` links (`#v1.part.<lessonId>.<idx>.<total>...`) that auto-stitch in the user's browser via IndexedDB! Pass `--bundle-out /mnt/data/lesson.pencil` if the user also wants a 1-file offline bundle.
-   - **Mandatory Roundtrip 8-line stdlib encoder** (strictly under 4,500 chars; guarantees `atob()` / decoder can NEVER fail):
+2. **ALWAYS use `encode_link.py` in ChatGPT (NEVER `package_lesson.py`, NEVER `.html` downloads, NEVER image generation!)**:
+   - **For 2D (`/tmp/lesson.xml`)**:
+     ```bash
+     python "/tmp/pencil/scripts/encode_link.py" /tmp/lesson.xml --title "Clear Human Title" --language en --captions on --voice on
+     ```
+   - **For 3D (`/tmp/model.js` — body statements only, `// TITLE: ...` on line 1)**:
+     ```bash
+     python "/tmp/pencil/scripts/encode_link.py" /tmp/model.js --title "Clear Human Title" --language en --captions on --voice on
+     ```
+   - ChatGPT Mobile APK opens `.html` attachments as raw code — ONLY `#v1` links open the rendered Pencil 2D/3D canvas on Android/iOS!
+   - `encode_link.py` automatically runs `static_qa.py` (fix any reported `ERROR` and re-run until exit 0), verifies roundtrip decompression, and keeps every link strictly `<= 4,500` chars (auto-splitting long 2D at `<scene>` boundaries and long 3D at statement/newline boundaries into auto-stitching `#v1.part.<lid>.<idx>.<total>.<mode>...` links!).
+   - **Standalone stdlib 3D `#v1.3d` encoder** (if running inline without `encode_link.py` — strictly `<= 4,500` chars with roundtrip `assert` and auto-splitting):
      ```python
-     import zlib, base64
-     raw = open('/tmp/lesson.xml', 'rb').read()
-     co = zlib.compressobj(9, zlib.DEFLATED, -15)
-     b64 = base64.urlsafe_b64encode(co.compress(raw) + co.flush()).decode('ascii').rstrip('=')
-     pad = '=' * (-len(b64) % 4)
-     assert zlib.decompress(base64.urlsafe_b64decode(b64 + pad), -15) == raw
-     print(f"[▶ Open Interactive Pencil Lesson](https://kushagarwal2910-lang.github.io/pencil/play/#v1.2d.en.cc1v1.{b64})")
+     import zlib, base64, hashlib
+     raw_text = open('/tmp/model.js', 'r', encoding='utf-8').read()
+     BASE, lang, opts, MAX_URL = 'https://kushagarwal2910-lang.github.io/pencil/play/', 'en', 'cc1v1', 4500
+     def enc(t):
+         raw = t.encode('utf-8')
+         co = zlib.compressobj(9, zlib.DEFLATED, -15)
+         b64 = base64.urlsafe_b64encode(co.compress(raw) + co.flush()).decode('ascii').rstrip('=')
+         assert zlib.decompress(base64.urlsafe_b64decode(b64 + '=' * (-len(b64) % 4)), -15) == raw
+         return b64
+     url = f"{BASE}#v1.3d.{lang}.{opts}.{enc(raw_text)}"
+     if len(url) <= MAX_URL:
+         print(f"[▶ Open Interactive 3D Pencil Model]({url})")
+     else:
+         lid, lines, parts, cur = hashlib.sha256(raw_text.encode()).hexdigest()[:8], raw_text.splitlines(), [], []
+         for ln in lines:
+             if cur and len(f"{BASE}#v1.part.{lid}.99.99.3d.{lang}.{opts}.{enc(chr(10).join(cur+[ln]))}") > MAX_URL:
+                 parts.append('\n'.join(cur)); cur = [ln]
+             else: cur.append(ln)
+         if cur: parts.append('\n'.join(cur))
+         for i, p in enumerate(parts, 1):
+             print(f"- [▶ 3D Part {i}/{len(parts)}]({BASE}#v1.part.{lid}.{i}.{len(parts)}.3d.{lang}.{opts}.{enc(p)})")
      ```
 3. **In-Chat Delivery Rules**:
-   - Reply with 1–2 concise sentences explaining the answer + the exact clickable **`[▶ Open Interactive Pencil Lesson](...)`** Markdown link(s) printed by `encode_link.py`.
-   - **NEVER** dump raw `.html` code into the chat, **NEVER** run web searches or stock-image widgets, and **NEVER** invent or hand-edit a base64 hash!
+   - Reply with 1–2 concise sentences explaining the answer + the exact clickable **`[▶ Open Interactive Pencil Lesson](...)`** / **`[▶ Open Interactive 3D Pencil Model](...)`** Markdown link(s) printed above.
+   - **NEVER** call image generation, **NEVER** dump raw `.html` code into chat, and **NEVER** hand-encode base64!
 
 ### B. Full CLI / Gemini Task Mode / Desktop Agents (Tier 1)
 ```bash
+# 2D Animated Lesson
 node "SKILL/scripts/sketchpad.mjs" make lesson.xml --out lesson.html --language en --tts auto --captions on
+# 3D Interactive Cutaway Model (body statements only, // TITLE: ... on line 1)
+node "SKILL/scripts/sketchpad.mjs" make model.js --out model-3d.html --language en --tts auto --captions on
 # Or generate just the #v1 share link(s) (no Chromium needed):
-node "SKILL/scripts/sketchpad.mjs" link lesson.xml --language en --captions on --voice on
+node "SKILL/scripts/sketchpad.mjs" link model.js --language en --captions on --voice on
 ```
 *(On Node 18–21, use `dist/sketchpad-cli.mjs` instead of `scripts/sketchpad.mjs`.)*
 
@@ -107,8 +131,16 @@ Useful flags:
 1. **Timing-Sync Delta Check**: `make` automatically runs `scripts/timing-qa.mjs` (`EMPTY_BEAT`, `ZERO_VISUAL_DELTA`, `PREMATURE_NARRATION`, `OVERLOADED_SENTENCE`). Fix every error!
 2. **Visual Sheet Inspection**: Open every generated check sheet JPG (`lesson-check/*.jpg`) and judge strictly by [references/check.md](references/check.md).
 
-### C. Zero-Script HTML Artifacts (Gemini Chat/Canvas, Claude Mobile & Desktop, DeepSeek, Kimi)
-Emit ONE self-contained HTML artifact — zero scripts executed, zero base64, instant interactive popup, with a built-in **3-second CSP watchdog** fallback (`Copy & Open in Pencil Player ↗`):
+### C. Claude (`docs/pencil.skill`) & Zero-Script HTML Artifacts (Gemini Chat/Canvas, DeepSeek, Kimi)
+- **Claude (Mobile APK, Desktop & Web with `docs/pencil.skill`)**: ALWAYS build a 100% inline zero-CSP HTML Artifact using `scripts/build_artifact.py` (NEVER external `<script src>` CDNs in Claude):
+  ```bash
+  # 2D inline Artifact (uses runtime/pencil-claude-2d.min.js)
+  python3 scripts/build_artifact.py /tmp/lesson.xml --out lesson.html --title "Lesson Title" --language en
+  # 3D inline Artifact (uses runtime/pencil-claude-3d.min.js with bundled Three.js r128)
+  python3 scripts/build_artifact.py /tmp/model.js --out model-3d.html --title "Model Title" --language en
+  ```
+- **Gemini Chat/Canvas, DeepSeek, Kimi (Zero-Script HTML Preview)**: Emit ONE self-contained HTML artifact with a built-in **3-second CSP watchdog** fallback (`Copy & Open in Pencil Player ↗`):
+  - **2D (`type="text/pencil-xml"`)**:
 ```html
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Lesson Title</title>
@@ -122,7 +154,21 @@ Emit ONE self-contained HTML artifact — zero scripts executed, zero base64, in
 <script>(function(){var t0=Date.now(),U='https://kushagarwal2910-lang.github.io/pencil/play/#paste';(function go(){if(window.PencilRuntime)return window.PencilRuntime.mountFromElement('#pad','#pencil-src');if(Date.now()-t0<3000)return setTimeout(go,50);var p=document.getElementById('pad'),el=document.getElementById('pencil-src'),src=(el&&el.textContent||'').trim(),tp=(el&&el.getAttribute('type')||''),tt=(el&&el.getAttribute('data-title')||'');if(tp.indexOf('3d')>-1&&tt&&!/^\/\/\s*TITLE:/m.test(src))src='// TITLE: '+tt+'\n'+src;p.style.cssText='display:grid;place-items:center;padding:20px;min-height:100vh;font:16px/1.5 -apple-system,system-ui,sans-serif;background:#fbf8ef;color:#1d212b;box-sizing:border-box';p.innerHTML='<div style="width:min(440px,100%);background:#fff;border-radius:22px;padding:28px 24px;text-align:center;box-shadow:0 0 0 1px #e4decb,0 16px 40px #00000014"><h1 style="margin:0 0 8px;font-size:22px">Open Interactive Pencil Lesson</h1><p style="margin:0 0 18px;color:#636875;font-size:14px">This preview blocks external scripts. Open your lesson in Pencil Player with full voice &amp; MP4 export.</p><button id="p-go" type="button" style="width:100%;border:0;border-radius:14px;padding:14px 18px;font:600 15px system-ui,sans-serif;background:#2f5fc4;color:#fff;cursor:pointer">Copy &amp; Open in Pencil Player &#8599;</button><div id="p-fb" style="display:none;margin-top:14px;text-align:left"><p style="margin:0 0 6px;font-size:12px;color:#636875">Copy the lesson below, then tap Open Pencil Player:</p><textarea id="p-ta" readonly style="width:100%;height:110px;padding:10px;border-radius:10px;border:1px solid #d9d2bf;font:12px/1.4 monospace;box-sizing:border-box"></textarea><a href="'+U+'" target="_blank" rel="noopener" style="display:inline-block;margin-top:8px;color:#2f5fc4;font-weight:600;font-size:13px">Open Pencil Player &#8599;</a></div></div>';document.getElementById('p-go').onclick=function(){var ta=document.getElementById('p-ta'),fb=document.getElementById('p-fb');function showFb(){ta.value=src;fb.style.display='block';ta.focus();ta.select();}function launch(){var w=window.open(U,'_blank','noopener');if(!w)showFb();}if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(src).then(launch,function(){showFb();try{if(document.execCommand('copy'))launch();}catch(e){}});}else{showFb();try{if(document.execCommand('copy'))launch();}catch(e){}}};})();})();</script>
 </body></html>
 ```
-*(For 3D models, use `type="text/pencil-3d" data-title="Model Title"` and place only the `model.js` body statements inside.)*
+  - **3D (`type="text/pencil-3d"`)**:
+```html
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Rocket Thruster 3D</title>
+<style>html,body{margin:0;height:100%;background:#fbf8ef}#pad{height:100vh;height:100dvh}</style></head>
+<body>
+<main id="pad"></main>
+<script id="pencil-src" type="text/pencil-3d" data-title="Rocket Thruster Inside to Outside" data-lang="en" data-captions="on">
+// TITLE: Rocket Thruster Inside to Outside
+// your Three.js api.* body statements + api.steps([...]) here
+</script>
+<script src="https://cdn.jsdelivr.net/gh/kushagarwal2910-lang/pencil@main/dist/pencil-browser-runtime.min.js" onerror="var s=document.createElement('script');s.src='https://kushagarwal2910-lang.github.io/pencil/pencil-browser-runtime-full.min.js';document.head.append(s);"></script>
+<script>(function(){var t0=Date.now(),U='https://kushagarwal2910-lang.github.io/pencil/play/#paste';(function go(){if(window.PencilRuntime)return window.PencilRuntime.mountFromElement('#pad','#pencil-src');if(Date.now()-t0<3000)return setTimeout(go,50);var p=document.getElementById('pad'),el=document.getElementById('pencil-src'),src=(el&&el.textContent||'').trim(),tp=(el&&el.getAttribute('type')||''),tt=(el&&el.getAttribute('data-title')||'');if(tp.indexOf('3d')>-1&&tt&&!/^\/\/\s*TITLE:/m.test(src))src='// TITLE: '+tt+'\n'+src;p.style.cssText='display:grid;place-items:center;padding:20px;min-height:100vh;font:16px/1.5 -apple-system,system-ui,sans-serif;background:#fbf8ef;color:#1d212b;box-sizing:border-box';p.innerHTML='<div style="width:min(440px,100%);background:#fff;border-radius:22px;padding:28px 24px;text-align:center;box-shadow:0 0 0 1px #e4decb,0 16px 40px #00000014"><h1 style="margin:0 0 8px;font-size:22px">Open Interactive Pencil Lesson</h1><p style="margin:0 0 18px;color:#636875;font-size:14px">This preview blocks external scripts. Open your lesson in Pencil Player with full voice &amp; MP4 export.</p><button id="p-go" type="button" style="width:100%;border:0;border-radius:14px;padding:14px 18px;font:600 15px system-ui,sans-serif;background:#2f5fc4;color:#fff;cursor:pointer">Copy &amp; Open in Pencil Player &#8599;</button><div id="p-fb" style="display:none;margin-top:14px;text-align:left"><p style="margin:0 0 6px;font-size:12px;color:#636875">Copy the lesson below, then tap Open Pencil Player:</p><textarea id="p-ta" readonly style="width:100%;height:110px;padding:10px;border-radius:10px;border:1px solid #d9d2bf;font:12px/1.4 monospace;box-sizing:border-box"></textarea><a href="'+U+'" target="_blank" rel="noopener" style="display:inline-block;margin-top:8px;color:#2f5fc4;font-weight:600;font-size:13px">Open Pencil Player &#8599;</a></div></div>';document.getElementById('p-go').onclick=function(){var ta=document.getElementById('p-ta'),fb=document.getElementById('p-fb');function showFb(){ta.value=src;fb.style.display='block';ta.focus();ta.select();}function launch(){var w=window.open(U,'_blank','noopener');if(!w)showFb();}if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(src).then(launch,function(){showFb();try{if(document.execCommand('copy'))launch();}catch(e){}});}else{showFb();try{if(document.execCommand('copy'))launch();}catch(e){}}};})();})();</script>
+</body></html>
+```
 
 ---
 

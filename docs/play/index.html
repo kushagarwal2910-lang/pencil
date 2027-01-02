@@ -159,8 +159,8 @@
 </div>
 <input id="fileInput" type="file" accept=".xml,.js,.pencil,.json,.html,.txt" hidden>
 
-<script src="./inflate-raw.js?v=2.3.0"></script>
-<script src="../pencil-browser-runtime-full.min.js?v=2.3.0" onerror="const s=document.createElement('script');s.src='https://cdn.jsdelivr.net/gh/kushagarwal2910-lang/pencil@main/dist/pencil-browser-runtime-full.min.js';document.head.append(s);"></script>
+<script src="./inflate-raw.js?v=2.5.0"></script>
+<script src="../pencil-browser-runtime-full.min.js?v=2.5.0" onerror="const s=document.createElement('script');s.src='https://cdn.jsdelivr.net/gh/kushagarwal2910-lang/pencil@main/dist/pencil-browser-runtime-full.min.js';document.head.append(s);"></script>
 <script>
 (function () {
   const $ = (id) => document.getElementById(id);
@@ -286,22 +286,73 @@
     return { captions, voice };
   }
 
+  /** Forgiving 3D pre-sanitizer for #paste mode (strips fences, normalizes smart quotes, unwraps build wrappers). */
+  function sanitize3dPasted(raw) {
+    let code = String(raw || '')
+      .replace(/[\u200B-\u200F\u2060\uFEFF]/g, '')
+      .replace(/\u00A0/g, ' ')
+      .trim()
+      .replace(/^```\w*\s*\r?\n?/, '')
+      .replace(/\r?\n?```\s*$/, '')
+      .trim()
+      .replace(/[\u201C\u201D]/g, '"')
+      .replace(/(?<![A-Za-z0-9])\u2018|\u2018(?![A-Za-z0-9])/g, "'")
+      .replace(/(?<![A-Za-z0-9])\u2019|\u2019(?![A-Za-z0-9])/g, "'");
+    const m = /^((?:\s*(?:\/\/[^\n]*\n?|\/\*[\s\S]*?\*\/\s*))*)\s*(?:export\s+(?:default\s+)?)?(?:\(\s*)?(?:function(?:\s+[a-zA-Z_$][\w$]*)?\s*\(\s*api\s*\)\s*\{|(?:(?:const|let|var)\s+[a-zA-Z_$][\w$]*\s*=\s*)?\(?\s*api\s*\)?\s*=>\s*\{)/.exec(code);
+    if (!m) return code;
+    const openIdx = m[0].length - 1;
+    let depth = 0, inStr = null, inLine = false, inBlock = false, endIdx = -1;
+    for (let i = openIdx; i < code.length; i++) {
+      const ch = code[i], nxt = code[i + 1] || '';
+      if (inLine) { if (ch === '\n') inLine = false; }
+      else if (inBlock) { if (ch === '*' && nxt === '/') { inBlock = false; i++; } }
+      else if (inStr) { if (ch === '\\') i++; else if (ch === inStr) inStr = null; }
+      else {
+        if (ch === '/' && nxt === '/') { inLine = true; i++; }
+        else if (ch === '/' && nxt === '*') { inBlock = true; i++; }
+        else if (ch === '"' || ch === "'" || ch === '`') inStr = ch;
+        else if (ch === '{') depth++;
+        else if (ch === '}') { depth--; if (depth === 0) { endIdx = i; break; } }
+      }
+    }
+    if (endIdx < 0) return code;
+    const prefix = m[1] || '';
+    const body = code.slice(openIdx + 1, endIdx);
+    const suffix = code.slice(endIdx + 1).trimStart().replace(/^\)?\s*(?:\(\s*api\s*\))?\s*;?/, '').trim();
+    return `${prefix}\n${body}${suffix ? `\n${suffix}` : ''}`.trim();
+  }
+
   /** Smartly extracts a playable 2D/3D lesson even if the user copied a whole chat reply or HTML artifact. */
   function extractPlayableSource(rawText) {
     const text = String(rawText || '').trim();
     if (!text) return '';
     // 1. HTML artifact containing <script id="pencil-src" type="text/pencil-...">
-    const scriptTag = /<script\b[^>]*type\s*=\s*["']text\/pencil-(?:xml|2d|3d)["'][^>]*>([\s\S]*?)<\/script>/i.exec(text);
-    if (scriptTag) return scriptTag[1].trim();
-    // 2. Embedded <lesson ...>...</lesson> inside surrounding prose/markdown
+    const scriptTag = /<script\b([^>]*type\s*=\s*["']text\/pencil-(xml|2d|3d)["'][^>]*)>([\s\S]*?)<\/script>/i.exec(text);
+    if (scriptTag) {
+      const attrs = scriptTag[1], kind = scriptTag[2].toLowerCase();
+      let body = scriptTag[3].replace(/<\\\/script/gi, '</script').trim();
+      if (kind === '3d') {
+        body = sanitize3dPasted(body);
+        const tm = /data-title\s*=\s*["']([^"']+)["']/i.exec(attrs);
+        if (tm && !/^\/\/\s*TITLE:/m.test(body)) body = `// TITLE: ${tm[1]}\n${body}`;
+      }
+      return body;
+    }
+    // 2. Embedded <lesson ...>...</lesson> inside surrounding prose/markdown (untouched 2D path)
     const lessonTag = /<lesson\b[\s\S]*?<\/lesson>/i.exec(text);
     if (lessonTag) return lessonTag[0].trim();
-    // 3. Embedded <scene>...</scene>
+    // 3. Embedded <scene>...</scene> (untouched 2D path)
     const sceneTags = text.match(/<scene\b[\s\S]*?<\/scene>/gi);
     if (sceneTags && sceneTags.length) return `<lesson title="Lesson">\n${sceneTags.join('\n')}\n</lesson>`;
-    // 4. Fenced JS/3D code block containing api.steps
-    for (const fm of text.matchAll(/```(?:js|javascript|ts)?\s*\n([\s\S]*?)```/gi)) {
-      if (/api\.steps\s*\(/.test(fm[1])) return fm[1].trim();
+    // 4. Fenced JS/TS/3D code block containing api.* calls (auto-unwrapped + smart-quote normalized!)
+    for (const fm of text.matchAll(/```(?:js|javascript|ts|3d)?\s*\r?\n([\s\S]*?)```/gi)) {
+      if (/\bapi\.(?:steps|box|cylinder|sphere|cone|lathe|pipe|tube|group|callout)\s*\(/.test(fm[1])) {
+        return sanitize3dPasted(fm[1]);
+      }
+    }
+    // 5. Raw pasted 3D JS (with or without build(api) wrapper or smart quotes)
+    if (!/<(lesson|scene|svg)\b/i.test(text) && /\bapi\.(?:steps|box|cylinder|sphere|cone|lathe|pipe|tube|group|callout)\s*\(/.test(text)) {
+      return sanitize3dPasted(text);
     }
     return text;
   }
